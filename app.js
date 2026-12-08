@@ -1,3 +1,6 @@
+function canonical(v){if(Array.isArray(v))return v.map(canonical);if(v!==null&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])]));return v;}
+const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+
 import {firebaseConfig} from './config.js';
 const $=id=>document.getElementById(id), money=n=>Number(n).toLocaleString('en-US',{style:'currency',currency:'USD'}), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>crypto.randomUUID(), blank=()=>({bills:[],income:[],paid:{},goal:1700,opening:0,refund:15000,refundMonth:'2027-10',car:3500,carMonth:'2027-03',exit:'2027-06-30'});let data=blank(), mode='',tab='Home', db, auth, sdk, unsubscribe, busy=false;
@@ -5,7 +8,7 @@ $('month').value='2027-01'; const status=s=>$('status').textContent=s;
 function dates(r,m){if(r.start&&m<r.start||r.end&&m>r.end)return [];let [y,mo]=m.split('-').map(Number),last=new Date(y,mo,0).getDate();if(r.freq==='weekly')return Array.from({length:last},(_,i)=>i+1).filter(d=>new Date(y,mo-1,d).getDay()===Number(r.day));if(r.freq==='twice')return [1,15];return [Math.min(last,Math.max(1,Number(r.day)||1))];}
 function entries(rows,m){return rows.flatMap(r=>dates(r,m).map(d=>({...r,date:m+'-'+String(d).padStart(2,'0'),key:r.id+'-'+m+'-'+d}))).sort((a,b)=>a.date.localeCompare(b.date));}
 function calc(m){let bills=entries(data.bills,m), income=entries(data.income,m);return {bills,income,inc:income.reduce((s,r)=>s+r.amount,0),out:bills.reduce((s,r)=>s+r.amount,0)};}
-async function save(next){if(busy)return;busy=true;try{if(mode==='local'){localStorage.setItem('mccord-demo',JSON.stringify(next));data=next;}else{await sdk.runTransaction(db,async t=>{let ref=sdk.doc(db,'households','mccord');let snap=await t.get(ref);let current=snap.exists()?snap.data():blank();if(JSON.stringify(current)!==JSON.stringify(data))throw Error('Another device changed the budget. Please retry after it refreshes.');t.set(ref,next);});data=next;}render();status('Saved');}catch(e){status(e.message);}finally{busy=false;}}
+async function save(next){if(busy)return;busy=true;try{if(mode==='local'){localStorage.setItem('mccord-demo',JSON.stringify(next));data=next;}else{await sdk.runTransaction(db,async t=>{let ref=sdk.doc(db,'households','mccord');let snap=await t.get(ref);let current=snap.exists()?snap.data():blank();if(!same(current,data))throw Error('Another device changed the budget. Please retry after it refreshes.');t.set(ref,next);});data=next;}render();status('Saved');}catch(e){status(e.message);}finally{busy=false;}}
 function start(){ $('login').classList.add('hidden');$('app').classList.remove('hidden');render();}
 function tile(label,value){return `<div class="tile"><small>${label}</small><div class="amount">${money(value)}</div></div>`;}
 function line(r,paid=false){return `<div class="line"><span>${esc(r.name)}<br><small>${r.date}</small></span><strong>${money(r.amount)}</strong>${paid?`<button class="alt" data-paid="${esc(r.key)}">${data.paid[r.key]?'Paid ✓':'Mark paid'}</button>`:''}</div>`;}
