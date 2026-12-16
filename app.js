@@ -78,7 +78,7 @@ function wealthPanel(key,label,hasTarget=false){let rows=data[key]||[];return '<
 function renderGoals(c){let assets=sum(data.assets||[]),debts=sum(data.debts||[]);return '<div class="hero"><small>Household net worth · entered balances</small><div class="big">'+money(assets-debts)+'</div><div class="grid"><div class="mini"><small>Assets</small><strong>'+money(assets)+'</strong></div><div class="mini"><small>Debt</small><strong>'+money(debts)+'</strong></div></div></div><section>'+title('Monthly savings',button('Edit target','goal'))+'<div class="row spread"><strong>'+money(c.goal)+'</strong><small>Planned goal</small></div><p class="muted">Track actual savings in your buckets. Include bucket balances as assets only once.</p></section>'+wealthPanel('buckets','Savings buckets',true)+wealthPanel('debts','Debt tracker',true)+wealthPanel('assets','Assets')+'<section>'+title('Freedom fund',button('View projection','freedom'))+'</section>'}
 function renderAnnual(){let y=Number(selected.slice(0,4)),rows=Array.from({length:12},(_,i)=>({month:fmtMonth(y,i+1),...calc(fmtMonth(y,i+1))})),max=Math.max(1,...rows.flatMap(r=>[r.inc,r.out]));return '<section>'+title(y+' overview')+'<div class="grid">'+tile('Planned income',round(rows.reduce((s,r)=>s+r.inc,0)),'sage')+tile('Planned expenses',round(rows.reduce((s,r)=>s+r.out,0)),'clay')+'</div><p class="muted">Violet = income · pink = bills. Last column is before savings.</p><div class="annual">'+rows.map((r,i)=>'<button class="annual-row textbtn" data-month="'+r.month+'" style="text-align:left"><span>'+new Date(y,i,1).toLocaleDateString('en-US',{month:'short'})+'</span><span class="bars"><i style="width:'+r.inc/max*100+'%"></i><i class="out" style="width:'+r.out/max*100+'%"></i></span><strong>'+money(r.net)+'</strong></button>').join('')+'</div><p class="muted">Only recorded plans are included; blank months are not estimates.</p></section>'}
 function renderFreedom(){let start=projectionStart(),end=shift(selected>start?selected:start,24),balance=num(data.opening),rows=[];for(let mm=start,n=0;mm<=end&&n<1200;mm=shift(mm,1),n++){let c=calc(mm),flow=mm<=(data.exit||'').slice(0,7)?c.goal:c.net;balance=round(balance+flow-(mm===data.carMonth?num(data.car):0)+(mm===data.refundMonth?num(data.refund):0));if(mm>=selected||rows.length===0)rows.push({mm,balance,flow})}let diff=Math.ceil((new Date((data.exit||today())+'T12:00:00')-new Date(today()+'T12:00:00'))/86400000);return '<div class="hero"><small>Final paycheck countdown</small><div class="big">'+Math.max(0,diff)+' days</div><p>'+esc(data.exit||'Set a date')+'</p></div><section>'+title('Freedom fund',button('Edit assumptions','settings'))+'<p class="muted">Projection only. Before the final paycheck: monthly savings targets. Afterward: recorded income minus recorded bills. Vehicle purchase and expected refund are included in this projection only; avoid counting them twice.</p><div class="grid">'+tile('Vehicle budget',num(data.car))+tile('Expected refund',num(data.refund),'sage')+'</div>'+rows.slice(0,60).map(r=>'<div class="line"><div class="grow">'+monthName(r.mm)+'</div><strong class="'+(r.balance<0?'negative':'')+'">'+money(r.balance)+'</strong></div>').join('')+'</section>'}
-function renderMore(){if(more==='annual')return '<button class="textbtn" data-action="more">‹ More</button>'+renderAnnual();if(more==='freedom')return '<button class="textbtn" data-action="more">‹ More</button>'+renderFreedom();if(more==='settings')return '<button class="textbtn" data-action="more">‹ More</button><section>'+title('Settings')+'<div class="menu"><button data-action="edit-settings">Financial assumptions <span>›</span></button><button data-action="import-month">Import a month plan <span>›</span></button><button data-action="export">Export private backup <span>›</span></button><button data-action="restore">Restore backup <span>›</span></button><button data-action="signout">Sign out <span>›</span></button></div><p class="muted">McCord Money 3.2 · '+(mode==='shared'?'Shared account':'Local demo')+'</p><p class="muted">No bank connection or paid APIs. Review estimated amounts and keep private backups.</p></section>';return '<section>'+title('More')+'<div class="menu"><button data-action="annual">Annual overview <span>›</span></button><button data-action="freedom">Freedom fund <span>›</span></button><button data-action="settings">Settings & backups <span>›</span></button><button data-action="manage-bills">Recurring bills <span>›</span></button><button data-action="manage-income">Recurring pay schedules <span>›</span></button></div></section>'}
+function renderMore(){if(more==='annual')return '<button class="textbtn" data-action="more">‹ More</button>'+renderAnnual();if(more==='freedom')return '<button class="textbtn" data-action="more">‹ More</button>'+renderFreedom();if(more==='settings')return '<button class="textbtn" data-action="more">‹ More</button><section>'+title('Settings')+'<div class="menu"><button data-action="edit-settings">Financial assumptions <span>›</span></button><button data-action="import-month">Import a month plan <span>›</span></button><button data-action="export">Export private backup <span>›</span></button><button data-action="restore">Restore backup <span>›</span></button><button data-action="signout">Sign out <span>›</span></button></div><p class="muted">McCord Money 4.1 · '+(mode==='shared'?'Shared account':'Local demo')+'</p><p class="muted">No bank connection or paid APIs. Review estimated amounts and keep private backups.</p></section>';return '<section>'+title('More')+'<div class="menu"><button data-action="annual">Annual overview <span>›</span></button><button data-action="freedom">Freedom fund <span>›</span></button><button data-action="settings">Settings & backups <span>›</span></button><button data-action="manage-bills">Recurring bills <span>›</span></button><button data-action="manage-income">Recurring pay schedules <span>›</span></button></div></section>'}
 function render(){if(!mode)return;$('month').value=selected;$('monthTitle').textContent=monthName(selected);let c=calc(selected);$('view').innerHTML=({Home:renderHome,Calendar:renderCalendar,Bills:renderBills,Paychecks:renderPay,Goals:renderGoals,More:renderMore}[tab]||renderHome)(c);nav()}
 const field=(label,name,value='',type='text',attrs='')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>';
 const select=(label,name,options,value)=>'<label>'+label+'<select name="'+name+'">'+options.map(([v,l])=>'<option value="'+esc(v)+'" '+(v===value?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></label>';
@@ -135,5 +135,46 @@ if(s==='os-week'){let w=householdWindow();return openModal('Weekly money review'
 if(s==='os-history')return openModal('Household activity','<p>Recent changes on either device. Undo is available only for the latest change, and restores its previous budget state.</p>'+(data.activity||[]).slice().reverse().map(a=>'<div class="line"><div class="grow">'+esc(a.actor)+'<small>'+esc(a.at)+'</small></div>'+esc(a.label)+'</div>').join('')+(data.undo?button('Undo latest change','os-undo','danger'):''));
 if(s==='os-undo'){if(!data.undo||!confirm('Undo the latest household change?'))return;let previous=structuredClone(data.undo);return change(n=>{for(let k of Object.keys(n))delete n[k];Object.assign(n,previous)},{close:true,undoing:true})}
 };
+
+
+const originalEntries=entries;
+entries=function(rows,m,d=data){
+ if(rows!==d.bills)return originalEntries(rows,m,d);
+ const plans=d.flexPayments||{};
+ let normal=originalEntries(rows,m,d).filter(r=>!plans[r.key]);
+ let moved=Object.entries(plans).flatMap(([key,p])=>{
+  let source=originalEntries(rows,p.month,d).find(r=>r.key===key);
+  if(!source)return [];
+  return p.parts.filter(x=>x.date.slice(0,7)===m).map(x=>({...source,key:x.key,date:x.date,amount:x.amount,dueDate:p.dueDate,flexSource:key}));
+ });
+ return [...normal,...moved].sort((a,b)=>a.date.localeCompare(b.date)||a.name.localeCompare(b.name));
+};
+const originalLine=line;
+line=function(r,kind='bills',opts={}){
+ let html=originalLine(r,kind,{...opts,noEdit:opts.noEdit||!!r.flexSource});
+ if(kind!=='bills')return html;
+ let extra=(r.dueDate?'<small>Original due '+dateName(r.dueDate)+(r.date>r.dueDate?' · Late payment risk':'')+'</small>':'');
+ if(!data.paid?.[r.key]&&!opts.noEdit)extra+='<button class="textbtn small" data-flex="'+esc(r.key)+'">Push back / split</button>';
+ return html.slice(0,-6)+extra+'</div>';
+};
+function flexEditor(key){
+ let r=calc(selected).bills.find(x=>x.key===key);if(!r)return;
+ if(data.paid?.[key])return toast('Unmark paid before rescheduling.',true);
+ let sourceKey=r.flexSource||r.key, existing=data.flexPayments?.[sourceKey], due=existing?.dueDate||r.date;
+ let nextPay=[...calc(selected).income,...calc(shift(selected,1)).income].find(x=>x.date>r.date);
+ openModal('Flexible payment · '+r.name,form('<p>Original due date: <strong>'+esc(due)+'</strong> · '+money(r.amount)+'</p><p>Changing your plan does not extend the creditor deadline. Late fees may apply.</p>'+select('Payment option','option',[['custom','Custom date'],['3','Push back 3 days'],['7','Push back 7 days'],['pay','Next payday'],['split','Split into two payments']],'custom')+field('Planned payment date','date',r.date,'date','required')+field('First payment amount (split only)','first','','number','min="0.01" step="0.01"')+field('Second payment date (split only)','second',r.date,'date'),'Save payment plan'),v=>formBind(v,x=>{
+ let date=x.date;
+ if(['3','7'].includes(x.option)){let dt=new Date(r.date+'T12:00:00');dt.setDate(dt.getDate()+Number(x.option));date=fmtMonth(dt.getFullYear(),dt.getMonth()+1)+'-'+String(dt.getDate()).padStart(2,'0')}
+ if(x.option==='pay'){if(!nextPay)throw Error('No later payday found. Choose a custom date.');date=nextPay.date}
+ if(!validDate(date))throw Error('Choose a valid date.');
+ let parts=[{key:r.key,date,amount:num(r.amount)}];
+ if(x.option==='split'){let a=round(Number(x.first));if(!Number.isFinite(a)||a<=0||a>=num(r.amount)||!validDate(x.second)||x.second<date)throw Error('Enter a smaller first amount and a valid second date.');parts=[{key:r.key,date,amount:a},{key:'flex-'+uid(),date:x.second,amount:round(num(r.amount)-a)}]}
+ if(parts.some(p=>p.date>due)&&!confirm('Payment is planned after the original due date. Check creditor terms and possible late fees. Continue?'))return;
+ change(n=>{n.flexPayments??={};let p=n.flexPayments[sourceKey]||{month:selected,dueDate:due,parts:[]};p.parts=[...p.parts.filter(z=>z.key!==r.key),...parts];n.flexPayments[sourceKey]=p;},{base:editBase,close:true});
+ }));
+}
+document.addEventListener('click',e=>{let b=e.target.closest('button[data-flex]');if(b)flexEditor(b.dataset.flex)});
+const originalBills=renderBills;
+renderBills=c=>originalBills(c)+'<section>'+title('Rescheduled bills')+(c.bills.filter(r=>r.flexSource).map(r=>line(r)).join('')||'<p class="muted">No rescheduled payments in this month.</p>')+'</section>';
 
 if(firebaseConfig)init().catch(e=>status('Sign in to connect',true));else status('Local demo available');
