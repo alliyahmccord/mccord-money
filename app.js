@@ -151,12 +151,15 @@ entries=function(rows,m,d=data){
 };
 const originalLine=line;
 line=function(r,kind='bills',opts={}){
- let html=originalLine(r,kind,{...opts,noEdit:opts.noEdit||!!r.flexSource});
- if(kind!=='bills')return html;
- let extra=(r.dueDate?'<small>Original due '+dateName(r.dueDate)+(r.date>r.dueDate?' · Late payment risk':'')+'</small>':'');
- if(!data.paid?.[r.key]&&!opts.noEdit)extra+='<button class="textbtn small" data-flex="'+esc(r.key)+'">Push back / split</button>';
- return html.slice(0,-6)+extra+'</div>';
+ if(kind!=='bills'||opts.noEdit)return originalLine(r,kind,opts);
+ let paid=!!data.paid?.[r.key];
+ return '<div class="line" style="display:grid;grid-template-columns:44px minmax(0,1fr) auto 40px;gap:8px;align-items:center"><button class="check" style="width:40px;min-width:0;padding:0" aria-label="'+(paid?'Unmark paid':'Mark paid')+'" data-paid="'+esc(r.key)+'">'+(paid?'✓':'○')+'</button><div style="min-width:0;overflow-wrap:break-word"><div class="name">'+esc(r.name)+'</div><small>'+dateName(r.date)+' · '+esc(r.cat)+'</small>'+(r.dueDate?'<small>Original due '+dateName(r.dueDate)+(r.date>r.dueDate?' · Late risk':'')+'</small>':'')+'</div><strong style="white-space:nowrap;font-size:0.95rem">'+money(r.amount)+'</strong><button class="textbtn" style="padding:0;min-width:0;width:40px;font-size:1.4rem" aria-label="Payment options" data-billmenu="'+esc(r.key)+'">⋯</button></div>';
 };
+document.addEventListener('click',e=>{
+ let b=e.target.closest('button[data-billmenu]');if(!b)return;
+ let r=calc(selected).bills.find(x=>x.key===b.dataset.billmenu);if(!r)return;
+ openModal(r.name,'<p>'+money(r.amount)+' · '+dateName(r.date)+'</p><div class="menu">'+(!data.paid?.[r.key]?'<button data-flex="'+esc(r.key)+'">Push back / split <span>›</span></button>':'')+(!r.flexSource?'<button data-occ="bills|'+esc(r.key)+'">Edit payment <span>›</span></button>':'')+'</div>');
+});
 function flexEditor(key){
  let r=calc(selected).bills.find(x=>x.key===key);if(!r)return;
  if(data.paid?.[key])return toast('Unmark paid before rescheduling.',true);
