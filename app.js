@@ -92,7 +92,7 @@ const amountAttrs='min="0" step="0.01" required';
 function validMonth(m){return /^\d{4}-(0[1-9]|1[0-2])$/.test(m)}
 function validDate(d){return /^\d{4}-\d{2}-\d{2}$/.test(d)&&validMonth(d.slice(0,7))&&num(d.slice(8))>=1&&num(d.slice(8))<=days(d.slice(0,7))}
 function validateRule(r){if(!r.name.trim()||r.name.length>100||!Number.isFinite(r.amount)||r.amount<0||!validMonth(r.start)||r.end&&(!validMonth(r.end)||r.end<r.start)||!Number.isInteger(r.day)||r.freq==='weekly'&&(r.day<0||r.day>6)||r.freq!=='weekly'&&(r.day<1||r.day>31))throw Error('Check the name, amount, and schedule dates.')}
-function ruleEditor(kind,r=null){if(kind==='income'&&r&&data.payCalendar?.ids.includes(r.id))return toast('Linked calendar. Edit individual upcoming checks in Paychecks.',true);let isBill=kind==='bills',existing=!!r,eff=existing?(selected>r.start?selected:r.start):selected;if(existing&&r.end&&eff>r.end)eff=r.end;let item=r||{name:'',amount:'',freq:'monthly',day:selectedDay||1,start:selected,end:'',cat:'Other'};
+function ruleEditor(kind,r=null){if(kind==='income'&&r&&(data.payCalendar?.ids.includes(r.id)||data.payCalendar?.items.some(p=>p.id===r.id)))return toast('Linked calendar. Edit individual upcoming checks in Paychecks.',true);let isBill=kind==='bills',existing=!!r,eff=existing?(selected>r.start?selected:r.start):selected;if(existing&&r.end&&eff>r.end)eff=r.end;let item=r||{name:'',amount:'',freq:'monthly',day:selectedDay||1,start:selected,end:'',cat:'Other'};
  let freqs=[['monthly','Monthly'],['weekly','Weekly'],['twice','Twice monthly (1st & 15th)'],['once','One-time']];
  openModal(existing?'Edit schedule':'Add '+(isBill?'bill':'payday'),form(field('Name','name',item.name,'text','required maxlength="100"')+field('Amount ($)','amount',item.amount,'number',amountAttrs)+(isBill?select('Category','cat',categories.map(c=>[c,c]),category(item)):'')+select('Frequency','freq',freqs,item.freq)+field('Day (1–31, or weekly Sunday=0 through Saturday=6)','day',item.day,'number','min="0" max="31" required step="1"')+field(existing?'Changes effective from':'Start month','start',eff,'month','required')+field('Final month (optional)','end',item.end||'','month')+(existing?'<p class="muted">Earlier months stay unchanged when you choose a later effective month.</p>':''),'Save schedule')+(existing?'<p><button class="danger wide" id="endRule">End after selected month</button></p>':''),v=>{
  formBind(v,x=>{let nr={...item,...x,name:x.name.trim(),amount:Number(x.amount),day:Number(x.day),id:existing?r.id:uid()};if(nr.freq==='once')nr.end=nr.start;validateRule(nr);if(existing&&nr.start<(r.start||'1900-01'))throw Error('Choose a month on or after the original start.');if(existing&&r.end&&nr.start>r.end)throw Error('Choose a month within this schedule. Add a new rule to restart it.');
@@ -217,8 +217,6 @@ function prepareCalendar(d,id,raw){
   if(!candidates.length&&i===rows.length-1)candidates=series.filter(r=>active(r,m));
   if(candidates.length!==1)throw Error('Missing or overlapping teaching schedules in '+source+'. No changes saved.');
   const rule=candidates[0],key=slot(rule,source,day);
-  const other=related.find(r=>r.freq!=='twice'&&originalEntries([r],m,d).some(x=>[estimate,official].includes(x.date)||Number(x.date.slice(-2))>15===!(i%2)));
-  if(other)throw Error('Review possible duplicate '+other.name+' in '+m+' before importing.');
   return {key,id:rule.id,source,day,official,estimate};
  });
  if(!items.some(x=>x.id===id))throw Error('Choose an active teaching schedule.');
@@ -247,9 +245,38 @@ function incomeRows(m,d){
  }
  for(const x of plan?.items||[]){
   const rule=d.income.find(r=>r.id===x.id);
-  if(rule)add({...rule,key:x.key,date:x.source+'-'+String(x.day).padStart(2,'0'),...d.overrides?.[x.key]},x);
+  if(rule)add({...rule,key:x.key,date:x.originalDate||x.source+'-'+String(x.day).padStart(2,'0'),...d.overrides?.[x.key]},x);
  }
  return result.sort((a,b)=>a.date.localeCompare(b.date)||a.name.localeCompare(b.name));
+}
+function resolveExisting(plan,review){
+ const matches=plan.items.map(p=>{
+  const seed=data.income.find(r=>r.id===p.id);
+  const month=p.official.slice(0,7);
+  return originalEntries(data.income.filter(r=>r.freq!=='twice'&&normalName(r)===normalName(seed)),month,data)
+   .filter(r=>(Number(r.date.slice(-2))>15)===(p.day===1));
+ });
+ if(!matches.some(a=>a.length))return review();
+ const body=matches.map((rows,i)=>{
+  if(!rows.length)return '';
+  const p=plan.items[i];
+  const choices=[['','Choose an option'],...rows.map(r=>[r.key,'Use '+r.date+' · '+money(r.amount)+(data.received?.[r.key]?' · received':'')]),['separate','All listed entries are separate income']];
+  return select('Official '+p.official+' · estimated '+p.estimate,'match'+i,choices,'');
+ }).join('');
+ openModal('Match existing pay',form('<p>Choose the existing entry for each paycheck. Its amount and confirmation stay intact. Choose separate only if you expect both payments.</p>'+body,'Review matches'),v=>formBind(v,choices=>{
+  if(!same(editBase,data))throw Error('Budget changed. Reopen setup.');
+  const items=plan.items.map((p,i)=>{
+   if(!matches[i].length)return p;
+   const choice=choices['match'+i];
+   if(choice==='separate')return p;
+   const r=matches[i].find(x=>x.key===choice);
+   if(!r)throw Error('Choose a match for '+p.official+'.');
+   if(data.received?.[p.key]||data.overrides?.[p.key]?.skipped)throw Error('The recurring check is already confirmed or skipped. Review both entries before linking.');
+   return {...p,key:r.key,id:r.id,originalDate:r.date,source:r.date.slice(0,7),day:Number(r.date.slice(-2))};
+  });
+  plan.items=items;
+  review();
+ }));
 }
 function importSchedule(){
  const choices=data.income.filter(r=>r.freq==='twice').map(r=>[r.id,r.name+' · '+r.start+' · '+money(r.amount)]);
@@ -258,17 +285,19 @@ function importSchedule(){
  '<label>Paste schedule from Scriptable<textarea name="raw" required rows="4" style="width:100%"></textarea></label>','Preview'),v=>formBind(v,x=>{
   const plan=prepareCalendar(editBase,x.series,x.raw), draft={...editBase,payCalendar:plan};
   if(!same(editBase,data))throw Error('Budget changed. Reopen setup.');
+  resolveExisting(plan,()=>{
   const preview=plan.items.map(p=>{
    const o=data.overrides?.[p.key],received=data.received?.[p.key];
    const rule=data.income.find(r=>r.id===p.id);
    return '<p>'+esc(rule.name)+' · '+money(o?.amount??rule.amount)+'<br>'+p.official+' → '+p.estimate+
-    (received?' · already received, retained':o?.skipped?' · skipped, retained':o?.date?' · replaces '+esc(o.date):'')+'</p>';
+    (p.originalDate?' · reusing '+esc(p.originalDate):'')+(received?' · already received, retained':o?.skipped?' · skipped, retained':o?.date?' · replaces '+esc(o.date):'')+'</p>';
   }).join('');
   const months=[...new Set(plan.items.map(p=>p.official.slice(0,7)))];
   const conflicts=months.flatMap(m=>allocations(calc(m,draft)).conflicts);
-  openModal('Review teaching pay','<p>Official → estimated. The first check uses the next month’s 1st slot. Same-name twice-monthly rules stop projecting after this calendar. Check for separate deposits under other names. Cash stays unchanged.</p>'+preview+
+  openModal('Review teaching pay','<p>Official → estimated. Matched checks reuse existing entries. Other month-end checks use the next month’s 1st slot. Same-name twice-monthly rules stop projecting after this calendar. Check for separate deposits under other names. Cash stays unchanged.</p>'+preview+
    '<p>Manual assignments needing review: '+conflicts.length+'</p>'+button('Apply calendar','apply-private','primary'),el=>{
    el.querySelector('button').onclick=()=>change(n=>{n.payCalendar=plan},{base:editBase,close:true});
+  });
   });
  }));
 }
