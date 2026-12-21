@@ -327,3 +327,37 @@ function confirmPay(){
 }
 if(firebaseConfig)init().catch(e=>status('Sign in to connect',true));else status('Local demo available');
 
+
+/* Private scenario planner: separate from actual bills, balances and confirmations. */
+let scenarioMode='lifestyle';
+function validateScenario(p){
+ if(!p||p.version!==1||!Array.isArray(p.rows)||p.rows.length!==12)throw Error('Expected a complete 12-month scenario.');
+ if(!Number.isFinite(p.opening)||p.opening<0||!Number.isFinite(p.refund)||p.refund<0)throw Error('Invalid starting balance or refund.');
+ for(let i=0;i<12;i++){let r=p.rows[i];if(r.month!=='2027-'+String(i+1).padStart(2,'0')||!Array.isArray(r.income)||!Array.isArray(r.bills))throw Error('Invalid month.');
+ for(let x of r.income){if(!validDate(x.date)||!x.date.startsWith(r.month)||!Number.isFinite(x.amount)||x.amount<0||typeof x.name!=='string')throw Error('Invalid income.');}
+ for(let x of r.bills){if(typeof x.name!=='string'||!Number.isFinite(x.amount)||x.amount<0||typeof x.optional!=='boolean')throw Error('Invalid expense.');}}
+ return p;
+}
+function scenarioRows(p,kind){let balance=p.opening;return p.rows.map(r=>{let bills=r.bills.filter(b=>kind!=='essentials'||!b.optional),inc=sum(r.income),out=sum(bills),net=round(inc-out),before=balance;balance=round(balance+net+(r.month==='2027-10'?p.refund:0));return {...r,bills,inc,out,net,before,balance};});}
+function scenarioWeeks(r){
+ let starts=[1];for(let d=2;d<=days(r.month);d++)if(weekday(r.month,d)===3)starts.push(d);
+ let windows=starts.map((d,i)=>({start:d,end:(starts[i+1]||days(r.month)+1)-1}));
+ let paydayWindows=windows.filter(w=>weekday(r.month,w.start)===3),n=paydayWindows.length;
+ return windows.map(w=>{let j=paydayWindows.indexOf(w),income=r.income.filter(x=>+x.date.slice(-2)>=w.start&&+x.date.slice(-2)<=w.end),budget=j<0?0:round(sum(r.bills)* (j+1)/n)-round(sum(r.bills)*j/n);return {...w,income:sum(income),budget:round(budget),net:round(sum(income)-budget)};});
+}
+function scenarioImport(){
+ openModal('Import private forecast','<p>Paste your scenario JSON. This saves a separate forecast in your signed-in household, without changing actual bills, income, cash or confirmations.</p>'+form('<label>Private scenario<textarea name="raw" required rows="7" style="width:100%"></textarea></label>','Preview'),v=>formBind(v,x=>{
+ let p=validateScenario(JSON.parse(x.raw)),rows=scenarioRows(p,'lifestyle');
+ openModal('Review forecast','<p>12 months. June balance: '+money(rows[5].balance)+' · Before October refund (late): '+money(rows[9].before+rows[9].net)+'</p>'+button('Save private forecast','scenario-save','primary'),el=>{el.querySelector('button').onclick=()=>change(n=>{n.privateScenario=p},{base:editBase,close:true});});
+ }));
+}
+function scenarioPanel(){
+ let p=data.privateScenario;if(!p)return '<section>'+title('2027 freedom planner')+'<p>Import a private forecast to compare lifestyle and essentials, weekly envelopes and summer runway.</p>'+button('Import private forecast','scenario-import','primary')+'</section>';
+ let rows=scenarioRows(p,scenarioMode),r=rows.find(x=>x.month===selected)||rows[0],other=scenarioRows(p,scenarioMode==='essentials'?'lifestyle':'essentials');
+ let before=round(rows[9].before+rows[9].net);
+ return '<section>'+title('2027 freedom planner',button('Replace forecast','scenario-import'))+'<div class="row wrap">'+button('Lifestyle','scenario-lifestyle')+button('Essentials only','scenario-essentials')+'</div><p>Mode: '+esc(scenarioMode)+'</p><div class="grid">'+tile('June savings',rows[5].balance)+tile('September savings',rows[8].balance)+tile('Before refund · late Oct',before)+tile('December savings',rows[11].balance)+'</div><p>Other mode before refund: '+money(other[9].before+other[9].net)+'. Refund timing is estimated; this is not a bank balance.</p></section><section>'+title('Monthly forecast')+rows.map(x=>'<div class="line"><div class="grow"><strong>'+esc(monthName(x.month))+'</strong><small>Income '+money(x.inc)+' · Bills '+money(x.out)+(x.month==='2027-10'?' · Refund '+money(p.refund):'')+'</small><small>Saved '+money(x.net+(x.month==='2027-10'?p.refund:0))+'</small></div><strong>'+money(x.balance)+'</strong></div>').join('')+'</section><section>'+title('Weekly envelopes · '+monthName(r.month))+'<p>Wednesday-funded reserves divide the monthly bills exactly across Wednesday paydays. The initial partial week carries its deposits forward; reserve totals are not bill due dates. Use Paychecks for actual due-date allocations.</p>'+scenarioWeeks(r).map(w=>'<div class="line"><div class="grow"><strong>'+esc(r.month+'-'+String(w.start).padStart(2,'0'))+' to '+w.end+'</strong><small>Deposits '+money(w.income)+' · Reserve '+money(w.budget)+'</small></div><strong>'+money(w.net)+'</strong></div>').join('')+'<p>Refund is excluded from weekly spending envelopes.</p></section><section>'+title('Monthly expense detail')+r.bills.map(b=>'<div class="line"><div class="grow">'+esc(b.name)+'</div><strong>'+money(b.amount)+'</strong></div>').join('')+'</section>';
+}
+const scenarioPriorMore=renderMore;
+renderMore=()=>more==='scenario'?'<button class="textbtn" data-action="more">‹ More</button>'+scenarioPanel():scenarioPriorMore()+(more==='menu'?'<section>'+title('Private planning')+button('2027 freedom planner','scenario-open','primary')+'</section>':'');
+const scenarioPriorRoute=route;
+route=function(s){if(s==='scenario-import')return scenarioImport();if(s==='scenario-open'){tab='More';more='scenario';render();return;}if(s==='scenario-lifestyle'||s==='scenario-essentials'){scenarioMode=s.slice(9);render();return;}return scenarioPriorRoute(s);};
