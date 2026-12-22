@@ -465,31 +465,73 @@ entries=function(rows,m,d=data){
  const result=priorReviewEntries(rows,m,d);
  return rows===d.bills&&d.reviewHidden?result.filter(r=>!d.reviewHidden.includes(r.key)):result;
 };
-function outlook(d){
- let {from,watch,log}=d.review,html='',cash=d.cashSnapshot?.date===today()?d.cashSnapshot:(d.review.anchor?.date===today()?d.review.anchor:null),live=!!cash&&validDate(cash.date)&&Number.isFinite(Number(cash.amount)),bal=live?num(cash.amount):num(d.opening),low=bal,lowDate=live?cash.date:from+'-01',goals=0;
- let start=live?cash.date:from+'-01';
- let coverage=live||d.openingMonth===from;
- let overdue=0,surplus=0;
- const line=(s)=>'<p style="overflow-wrap:anywhere">'+esc(s)+'</p>';
- for(let i=0;i<=12;i++){
-  let m=shift(from,i),c=calc(m,d),body='',week=Infinity;
-  if(live){let late=sum(c.bills.filter(r=>r.date<start&&!d.paid[r.key]));overdue+=late;bal=round(bal-late)}
-  for(let j=1;j<=days(m);j++){
-   let date=m+'-'+String(j).padStart(2,'0');
-   if(date<start)continue;
-   let bills=c.bills.filter(r=>r.date===date&&(!live||!d.paid[r.key])),inc=c.income.filter(r=>r.date===date&&(!live||!r.confirmed));
-   bal=round(bal-sum(bills));week=Math.min(week,bal-num(d.cushion));
-   if(bal<low){low=bal;lowDate=date}
-   bal=round(bal+sum(inc));
-   body+=line(date+' · '+(coverage?money(bal):'Δ '+money(bal-num(d.opening)))+' '+[...bills,...inc].map(r=>r.name+' '+money(r.amount)).join(', '));
-   if(weekday(m,j)===0||j===days(m)){body+='<strong>'+esc((coverage?'Week low after cushion ':'Week low change less cushion ')+money(week-(coverage?0:num(d.opening))))+'</strong>';week=Infinity}
+/* Review-only cash forecast. Budget envelopes never create bank debits. */
+function cashFlowKind(r){
+ const n=normBill(r.name);
+ if(/^(groceries|grocery|fuel|gas budget|emergency allowance)\b/.test(n))return 'essential';
+ if(/^(personal spending|eating out|dining|cannabis|weed essentials|summer activities|extra summer activities|openai credits)\b/.test(n))return 'discretionary';
+ if(/\b(flexible reserve|payoff estimate)\b/.test(n)||/\bklarna reserve\b/.test(n))return 'debtReserve';
+ return 'bill';
+}
+function cashFlow(d,start,end,opening){
+ let billCash=round(opening),allCash=billCash,rows=[],goals=0,arrears=[],payTotal=0;
+ const group=b=>Object.fromEntries(['bill','essential','discretionary','debtReserve'].map(k=>[k,sum(b.filter(r=>cashFlowKind(r)===k))]));
+ for(let m=shift(start.slice(0,7),-1);m<=end.slice(0,7);m=shift(m,1)){
+  const c=calc(m,d);
+  let monthBillCash=allCash;
+  const unpaid=c.bills.filter(r=>!d.paid?.[r.key]);
+  arrears.push(...unpaid.filter(r=>r.date<start));
+  if(m<start.slice(0,7))continue;
+  for(let day=1;day<=days(m);day++){
+   const date=m+'-'+String(day).padStart(2,'0');
+   if(date<start||date>end)continue;
+   const bills=unpaid.filter(r=>r.date===date),pay=c.income.filter(r=>r.date===date&&!r.confirmed),g=group(bills);
+   if(date===start){
+    const a=group(arrears);
+    for(const k of Object.keys(g))g[k]=round(g[k]+a[k]);
+   }
+   const total=round(Object.values(g).reduce((a,b)=>a+b,0));
+   const monthBefore=round(monthBillCash-g.bill),before=round(billCash-g.bill),beforeAll=round(allCash-total),income=sum(pay);
+   monthBillCash=round(monthBefore+income);billCash=round(before+income);allCash=round(beforeAll+income);payTotal=round(payTotal+income);
+   const goal=day===days(m)?c.goal:0;goals=round(goals+goal);
+   rows.push({date,...g,bills:date===start?[...arrears,...bills]:bills,pay,income,before,beforeAll,billCash,monthBefore,monthBillCash,allCash,goal});
   }
-  goals+=c.goal;surplus=round(surplus+c.net);
-  html+='<details><summary>'+m+' · bills '+money(c.out)+' · net '+money(c.net)+'</summary>'+line('Income '+money(c.inc)+' · goal '+money(c.goal)+' · unpaid debt payments '+money(sum(c.bills.filter(r=>r.cat==='Debt'&&!d.paid[r.key]))))+body+'</details>';
  }
- return '<section style="min-width:0;overflow-wrap:anywhere">'+line(live?'Cash snapshot '+cash.date+' · '+money(cash.amount)+' less unpaid arrears '+money(overdue):coverage?'Plan from opening balance':'No current cash snapshot. Changes from zero only. Update balance on Home.')+
- line('Before same-day deposits · excludes unscheduled items, separate scenario and goal transfers. Weeks end Sunday or month-end.')+
- '<div class="alert">'+esc((coverage?'Lowest cash ':'Lowest change ')+money(low-(coverage?0:num(d.opening)))+' · '+lowDate)+'</div>'+line('Plan goals '+money(goals)+' · projected surplus before transfers '+money(surplus)+' · ending '+(coverage?'cash ':'change ')+money(bal-(coverage?0:num(d.opening))))+html+
+ return {rows,arrears,goals,payTotal};
+}
+function outlook(d){
+ const {from,watch,log}=d.review,now=today(),cash=d.cashSnapshot?.date===now?d.cashSnapshot:(d.review.anchor?.date===now?d.review.anchor:null);
+ const known=!!cash&&Number.isFinite(Number(cash.amount)),opening=known?num(cash.amount):0;
+ const start=now, end=shift(from,12)+'-'+String(days(shift(from,12))).padStart(2,'0');
+ if(start>end)return '<p>This review period has ended. Use the current monthly budget.</p>';
+ const f=cashFlow(d,start,end,opening),rows=f.rows;
+ const fmt=n=>known?money(n):'Δ '+money(n);
+ const line=s=>'<p style="overflow-wrap:anywhere">'+esc(s)+'</p>';
+ const low=(key,rs=rows)=>rs.reduce((a,b)=>a[key]<=b[key]?a:b);
+ let lowB=low('before'),lowA=low('beforeAll'),endB=low('billCash'),endA=low('allCash'),last=rows.at(-1);
+ let html='';
+ for(let m=start.slice(0,7);m<=end.slice(0,7);m=shift(m,1)){
+  const rs=rows.filter(r=>r.date.startsWith(m)),c=calc(m,d),prev=rows.find(r=>r.date===shift(m,-1)+'-'+String(days(shift(m,-1))).padStart(2,'0'));
+  const openingA=prev?.allCash??opening;
+  let body=line('Opening carryover after prior planned spending: '+fmt(openingA))+line('Lowest bill-only balance this month before deposits: '+fmt(low('monthBefore',rs).monthBefore)+' · '+low('monthBefore',rs).date)+line('Full month plan: '+money(c.inc)+' income · '+money(c.out)+' expenses · savings target '+money(c.goal)+' (not automatically transferred).');
+  let week=[];
+  for(const r of rs){
+   week.push(r);
+   body+='<div style="border-bottom:1px solid currentColor;padding:8px 0"><strong>'+esc(r.date)+'</strong>'+line('Deposits '+money(r.income)+' · bills '+money(r.bill)+' · essential reserves '+money(r.essential)+' · discretionary '+money(r.discretionary)+' · debt reserves '+money(r.debtReserve))+line('End of day: month bills only '+fmt(r.monthBillCash)+' · all spending '+fmt(r.allCash))+
+   (r.income?line('If debits post first: month bills only '+fmt(r.monthBefore)+' · all spending '+fmt(r.beforeAll)):'')+
+   (r.bills.length?'<small>'+esc(r.bills.map(x=>x.name+' '+money(x.amount)+' ['+cashFlowKind(x)+']'+(x.dueDate?' (original due '+x.dueDate+')':'')).join(' · '))+'</small>':'')+
+   (r.goal?line('Monthly savings target '+money(r.goal)+' · transfer not scheduled'):'')+'</div>';
+   if(weekday(m,Number(r.date.slice(-2)))===0||r===rs.at(-1)){
+    body+=line('Week low before deposits: month bills only '+fmt(low('monthBefore',week).monthBefore)+' · all spending '+fmt(low('beforeAll',week).beforeAll));week=[];
+   }
+  }
+  html+='<details'+(m===start.slice(0,7)?' open':'')+'><summary>'+esc(m+' · end of day bills '+fmt(rs.at(-1).monthBillCash)+' · all spending '+fmt(rs.at(-1).allCash))+'</summary>'+body+'</details>';
+ }
+ return '<section style="min-width:0;overflow-wrap:anywhere">'+line(known?'Cash snapshot '+cash.date+': '+money(opening)+' (posted balance may differ from available cash).':'No current balance. Figures show changes from zero, not actual shortages. Update cash on Home.')+
+ line('Scheduled bills include estimated renewal dates and pending cancellations. Essential, discretionary and flexible debt reserves are spending plans, not scheduled withdrawals. Arrears from current and previous month are included once. Monthly bill-only projections start with prior months’ full spending carryover. No automatic savings transfer or conditional refund is assumed.')+
+ line('Lowest balance if only scheduled bills are paid throughout the review, before deposits: '+fmt(lowB.before)+' · '+lowB.date+'; end-of-day low '+fmt(endB.billCash)+' · '+endB.date)+
+ '<div class="alert">'+esc('Lowest all-spending balance before deposits: '+fmt(lowA.beforeAll)+' · '+lowA.date+'; end-of-day low '+fmt(endA.allCash)+' · '+endA.date)+'</div>'+
+ line('Ending all-spending '+fmt(last.allCash)+' · future savings targets '+money(f.goals)+' (not debited).')+html+
  '<details open><summary>Needs verification</summary>'+watch.map(line).join('')+'</details><details><summary>Replaced or flagged ('+log.length+')</summary>'+log.map(line).join('')+'</details></section>';
 }
 
@@ -512,3 +554,4 @@ route=function(s){
   };
  });
 };
+
