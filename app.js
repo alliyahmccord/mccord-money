@@ -361,3 +361,154 @@ const scenarioPriorMore=renderMore;
 renderMore=()=>more==='scenario'?'<button class="textbtn" data-action="more">‹ More</button>'+scenarioPanel():scenarioPriorMore()+(more==='menu'?'<section>'+title('Private planning')+button('2027 freedom planner','scenario-open','primary')+'</section>':'');
 const scenarioPriorRoute=route;
 route=function(s){if(s==='scenario-import')return scenarioImport();if(s==='scenario-open'){tab='More';more='scenario';render();return;}if(s==='scenario-goals'){if(!data.privateScenario)return toast('Import your private forecast first.',true);return change(n=>{n.flexSavings=!n.flexSavings})}if(s==='scenario-lifestyle'||s==='scenario-essentials'||s==='scenario-balanced'){scenarioMode=s.slice(9);render();return;}return scenarioPriorRoute(s);};
+
+// Private, versioned budget reconciliation. The data file stays on the device until confirmed.
+const normBill=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function matchesBill(r,words){
+ const s=' '+normBill(r.name)+' ';
+ return words.some(w=>s.includes(' '+w+' '));
+}
+function reconcileBudget(input,p){
+ if(p.format!=='budget-review-v1'||!validMonth(p.from)||!validMonth(p.through)||shift(p.from,12)!==p.through)throw Error('Choose a private budget review file.');
+ if(input.review?.from===p.from)throw Error('This review was already applied.');
+ if(!input.bills.length||!input.income.length)throw Error('Load the existing household first.');
+ const d=structuredClone(input),log=[],months=Array.from({length:13},(_,i)=>shift(p.from,i));
+ d.overrides??={};d.car=0;d.carMonth='';
+ const match=(r,w)=>matchesBill(r,w)&&(!/^dave /.test(normBill(r.name))||/advance|payoff|loan|app|repay|subscription|fee/.test(normBill(r.name))||!w.includes('dave'));
+ const old=months.flatMap(m=>entries(input.bills,m,input));
+ const paid=r=>!!input.paid[r.key];
+ const stop=r=>match(r,p.replace)||match(r,p.stop)&&r.date.slice(0,7)>p.last;
+ for(const r of d.bills){
+  if(match(r,p.replace)||match(r,p.stop)){
+   const end=match(r,p.replace)?p.from:p.last;
+   if(!r.end||r.end>end){
+    if(Object.keys(input.paid).some(k=>input.paid[k]&&k.startsWith(r.id+'-')&&k.slice(r.id.length+1,r.id.length+8)>p.through))throw Error('Later paid history needs review.');
+    const keep=old.filter(x=>x.id===r.id&&paid(x)).map(x=>x.date.slice(0,7));
+    r.end=[end,r.start||end,...keep].sort().pop();
+    if(r.start>end&&!keep.length)r.reviewRetired=true;
+   }
+  }
+ }
+ for(const r of old){
+  if(paid(r))continue;
+  if(stop(r)){
+   log.push('Retire '+r.date+' '+r.name+' '+money(r.amount));
+   if(r.flexSource)d.reviewHidden=[...(d.reviewHidden||[]),r.key];
+   else d.overrides[r.key]={...d.overrides[r.key],skipped:true};
+  }
+ }
+ d.bills=d.bills.filter(r=>!r.reviewRetired);
+ const insert=(name,date,amount,cat,isPaid=false,freq='once',day=Number(date.slice(-2)),end=date.slice(0,7))=>{
+  if(typeof name!=='string'||!validDate(date)||!months.includes(date.slice(0,7))||!categories.includes(cat))throw Error('Invalid review row');
+  const r={id:uid(),name,amount,cat,start:date.slice(0,7),end,freq,day};
+  validateRule(r);d.bills.push(r);
+  if(isPaid)d.paid[r.id+'-'+r.start+'-'+day]=true;
+ };
+ const seen=new Set();
+ for(const x of p.rows){
+  let k=x.name+'|'+x.date;if(seen.has(k))throw Error('Duplicate in review file');seen.add(k);
+  let alias=p.plans.find(a=>a[0]===x.name)?.[3]||[normBill(x.name.split('·')[0])];
+  if(x.paid&&old.some(r=>match(r,alias)&&r.date.startsWith(p.from)&&r.date!==x.date&&!alias.includes(p.weekly[0])&&num(r.amount)===x.amount)){
+   log.push('Check posting date '+x.name);continue;
+  }
+  let prior=old.filter(r=>r.date===x.date&&match(r,alias)&&(!paid(r)||x.paid||num(r.amount)===x.amount));
+  if(x.paid&&prior.length){
+   let r=prior[0];
+   if(prior.length===1&&num(r.amount)===x.amount)d.paid[r.key]=true;
+   else log.push('Check existing '+x.date+' '+x.name);
+   continue;
+  }
+  if(!x.paid&&prior.some(r=>paid(r)&&!seen.has('used'+r.key)&&seen.add('used'+r.key)))continue;
+  insert(x.name,x.date,x.amount,x.cat,x.paid);
+ }
+ for(const [name,amount,day,aliases] of p.plans){
+  let start=day>p.cutoff?p.from:months[1];
+  let activeMonths=months.filter(m=>m>=start);
+  let gaps=activeMonths.filter(m=>{
+   let a=entries(d.bills,m,d).filter(r=>match(r,aliases));
+   if(a.length>1||a.some(r=>num(r.amount)!==amount||r.freq==='weekly'))log.push('Check '+m+' '+name+' '+money(sum(a)));
+   if(a.length>1&&day!==1&&a.every(r=>!r.flexSource&&num(r.amount)===amount&&r.date===a[0].date&&normBill(r.name)===normBill(a[0].name))){
+    let keep=a.find(paid)||a[0];
+    for(const r of a)if(r!==keep&&!paid(r))d.overrides[r.key]={...d.overrides[r.key],skipped:true};
+   }
+   if(a.length===1&&!paid(a[0])&&a[0].freq!=='weekly'&&a[0].freq!=='twice'&&!a[0].flexSource&&day!==1){
+    let r=a[0];d.overrides[r.key]={...d.overrides[r.key],amount,name:name+' · est.'};
+   }
+   return !a.length;
+  });
+  const date=m=>m+'-'+String(day).padStart(2,'0');
+  if(gaps.length===activeMonths.length)insert(name+' · est.',date(start),amount,'Other',false,'monthly',day,'');
+  else for(const m of gaps)insert(name+' · est.',date(m),amount,'Other');
+ }
+ for(const r of d.bills){
+  if(match(r,p.weekly)&&r.freq==='weekly')r.amount=p.rate;
+  for(const [alias,a,b] of p.adjust)if(match(r,[alias])&&num(r.amount)===a&&r.freq==='monthly'&&r.start>p.from)r.amount=b;
+ }
+ for(const r of old)if(paid(r)&&!r.flexSource&&d.bills.find(b=>b.id===r.id)?.amount!==r.amount)d.overrides[r.key]={...d.overrides[r.key],amount:r.amount};
+ const weekly=d.bills.filter(r=>match(r,p.weekly)&&r.freq==='weekly');
+ for(const r of old)if(!paid(r)&&!r.flexSource){
+   let a=p.adjust.find(([alias,v])=>match(r,[alias])&&num(r.amount)===v);
+   if(a||match(r,p.weekly)&&num(r.amount)===Math.floor(p.rate))d.overrides[r.key]={...d.overrides[r.key],amount:a?a[2]:p.rate};
+ }
+ if(!weekly.length&&!old.some(r=>match(r,p.weekly)&&r.date.slice(0,7)>p.from)){
+  insert(p.weekly[0]+' · estimated',months[1]+'-01',p.rate,'Debt',false,'weekly',5,'');
+  for(let i=p.cutoff+1;i<=days(p.from);i++)if(weekday(p.from,i)===5&&!old.some(r=>match(r,p.weekly)&&r.date===p.from+'-'+i))insert(p.weekly[0]+' · estimated',p.from+'-'+i,p.rate,'Debt');
+ }
+ const final=months.flatMap(m=>entries(d.bills,m,d));
+ for(const r of old.filter(paid))if(!final.some(x=>x.key===r.key&&x.amount===r.amount&&x.date===r.date))throw Error('Paid history conflict at '+r.date+' '+r.name);
+ for(const r of final)if(!paid(r)&&final.some(x=>x.key!==r.key&&x.date===r.date&&normBill(x.name)===normBill(r.name)))log.push('Possible overlap '+r.date+' '+r.name);
+ d.review={from:p.from,through:p.through,watch:p.watch.map(String),log};
+ return d;
+}
+const priorReviewEntries=entries;
+entries=function(rows,m,d=data){
+ const result=priorReviewEntries(rows,m,d);
+ return rows===d.bills&&d.reviewHidden?result.filter(r=>!d.reviewHidden.includes(r.key)):result;
+};
+function outlook(d){
+ let {from,watch,log}=d.review,html='',cash=d.cashSnapshot,live=cash?.date===today()&&Number.isFinite(Number(cash.amount)),bal=live?num(cash.amount):num(d.opening),low=bal,lowDate=live?today():from+'-01',goals=0;
+ let start=live?today():from+'-01';
+ let coverage=live||d.openingMonth===from;
+ let overdue=0,surplus=0;
+ const line=(s)=>'<p style="overflow-wrap:anywhere">'+esc(s)+'</p>';
+ for(let i=0;i<=12;i++){
+  let m=shift(from,i),c=calc(m,d),body='',week=Infinity;
+  if(live){let late=sum(c.bills.filter(r=>r.date<start&&!d.paid[r.key]));overdue+=late;bal=round(bal-late)}
+  for(let j=1;j<=days(m);j++){
+   let date=m+'-'+String(j).padStart(2,'0');
+   if(date<start)continue;
+   let bills=c.bills.filter(r=>r.date===date&&(!live||!d.paid[r.key])),inc=c.income.filter(r=>r.date===date&&(!live||!r.confirmed));
+   bal=round(bal-sum(bills));week=Math.min(week,bal-num(d.cushion));
+   if(bal<low){low=bal;lowDate=date}
+   bal=round(bal+sum(inc));
+   body+=line(date+' · '+(coverage?money(bal):'Δ '+money(bal-num(d.opening)))+' '+[...bills,...inc].map(r=>r.name+' '+money(r.amount)).join(', '));
+   if(weekday(m,j)===0||j===days(m)){body+='<strong>'+esc((coverage?'Week low after cushion ':'Week low change less cushion ')+money(week-(coverage?0:num(d.opening))))+'</strong>';week=Infinity}
+  }
+  goals+=c.goal;surplus=round(surplus+c.net);
+  html+='<details><summary>'+m+' · bills '+money(c.out)+' · net '+money(c.net)+'</summary>'+line('Income '+money(c.inc)+' · goal '+money(c.goal)+' · unpaid debt payments '+money(sum(c.bills.filter(r=>r.cat==='Debt'&&!d.paid[r.key]))))+body+'</details>';
+ }
+ return '<section style="min-width:0;overflow-wrap:anywhere">'+line(live?'Today’s cash less unpaid opening-month arrears '+money(overdue):coverage?'Plan from opening balance':'No current cash snapshot. Changes from zero only. Update balance on Home.')+
+ line('Before same-day deposits · excludes unscheduled items, separate scenario and goal transfers. Weeks end Sunday or month-end.')+
+ '<div class="alert">'+esc((coverage?'Lowest cash ':'Lowest change ')+money(low-(coverage?0:num(d.opening)))+' · '+lowDate)+'</div>'+line('Plan goals '+money(goals)+' · projected surplus before transfers '+money(surplus)+' · ending '+(coverage?'cash ':'change ')+money(bal-(coverage?0:num(d.opening))))+html+
+ '<details open><summary>Needs verification</summary>'+watch.map(line).join('')+'</details><details><summary>Replaced or flagged ('+log.length+')</summary>'+log.map(line).join('')+'</details></section>';
+}
+
+const moreBeforeReview=renderMore;
+renderMore=()=>more==='menu'?'<section>'+title('No Surprises')+button(data.review?'View cash flow':'Import private review','review-file','primary')+'</section>'+moreBeforeReview():moreBeforeReview();
+const routeBeforeReview=route;
+route=function(s){
+ if(s!=='review-file')return routeBeforeReview(s);
+ if(data.review)return openModal('No Surprises',outlook(data));
+ const base=structuredClone(data);
+ openModal('Private review','<p>Save your current backup in Files. Choose that same backup below to verify recovery before applying changes.</p><button id="saveCopy" class="primary">Save backup</button><label>Current backup<input style="width:100%;min-width:0;max-width:100%;box-sizing:border-box" type="file" id="copyFile" accept=".json"></label><label>Review file<input style="width:100%;min-width:0;max-width:100%;box-sizing:border-box" type="file" id="planFile" accept=".json"></label><button id="previewPlan" class="primary">Preview changes</button>',v=>{
+  v.querySelector('#saveCopy').onclick=exportBackup;
+  v.querySelector('#previewPlan').onclick=async()=>{
+   try{
+    const read=async id=>{let f=$(id)?.files[0];if(!f||f.size>1500000)throw Error('Select both JSON files.');return JSON.parse(await f.text())};
+    if(!same(await read('copyFile'),base))throw Error('Backup differs. Reopen and save a fresh backup.');
+    let next=reconcileBudget(base,await read('planFile'));
+    openModal('Review changes',outlook(next)+'<button class="primary wide" id="applyPlan">Apply to '+(mode==='local'?'demo':'household')+'</button>',v=>v.querySelector('#applyPlan').onclick=()=>change(n=>Object.assign(n,next),{base,close:true}));
+   }catch(e){toast(e.message,true)}
+  };
+ });
+};
