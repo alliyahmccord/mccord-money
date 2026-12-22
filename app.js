@@ -466,8 +466,8 @@ entries=function(rows,m,d=data){
  return rows===d.bills&&d.reviewHidden?result.filter(r=>!d.reviewHidden.includes(r.key)):result;
 };
 function outlook(d){
- let {from,watch,log}=d.review,html='',cash=d.cashSnapshot,live=cash?.date===today()&&Number.isFinite(Number(cash.amount)),bal=live?num(cash.amount):num(d.opening),low=bal,lowDate=live?today():from+'-01',goals=0;
- let start=live?today():from+'-01';
+ let {from,watch,log}=d.review,html='',cash=d.cashSnapshot?.date===today()?d.cashSnapshot:(d.review.anchor?.date===today()?d.review.anchor:null),live=!!cash&&validDate(cash.date)&&Number.isFinite(Number(cash.amount)),bal=live?num(cash.amount):num(d.opening),low=bal,lowDate=live?cash.date:from+'-01',goals=0;
+ let start=live?cash.date:from+'-01';
  let coverage=live||d.openingMonth===from;
  let overdue=0,surplus=0;
  const line=(s)=>'<p style="overflow-wrap:anywhere">'+esc(s)+'</p>';
@@ -487,7 +487,7 @@ function outlook(d){
   goals+=c.goal;surplus=round(surplus+c.net);
   html+='<details><summary>'+m+' · bills '+money(c.out)+' · net '+money(c.net)+'</summary>'+line('Income '+money(c.inc)+' · goal '+money(c.goal)+' · unpaid debt payments '+money(sum(c.bills.filter(r=>r.cat==='Debt'&&!d.paid[r.key]))))+body+'</details>';
  }
- return '<section style="min-width:0;overflow-wrap:anywhere">'+line(live?'Today’s cash less unpaid opening-month arrears '+money(overdue):coverage?'Plan from opening balance':'No current cash snapshot. Changes from zero only. Update balance on Home.')+
+ return '<section style="min-width:0;overflow-wrap:anywhere">'+line(live?'Cash snapshot '+cash.date+' · '+money(cash.amount)+' less unpaid arrears '+money(overdue):coverage?'Plan from opening balance':'No current cash snapshot. Changes from zero only. Update balance on Home.')+
  line('Before same-day deposits · excludes unscheduled items, separate scenario and goal transfers. Weeks end Sunday or month-end.')+
  '<div class="alert">'+esc((coverage?'Lowest cash ':'Lowest change ')+money(low-(coverage?0:num(d.opening)))+' · '+lowDate)+'</div>'+line('Plan goals '+money(goals)+' · projected surplus before transfers '+money(surplus)+' · ending '+(coverage?'cash ':'change ')+money(bal-(coverage?0:num(d.opening))))+html+
  '<details open><summary>Needs verification</summary>'+watch.map(line).join('')+'</details><details><summary>Replaced or flagged ('+log.length+')</summary>'+log.map(line).join('')+'</details></section>';
