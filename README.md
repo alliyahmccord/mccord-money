@@ -1,20 +1,6 @@
-# mccord-money
-Private household budgeting app. Static files on GitHub Pages, sign-in and one shared record through Firebase. No build step and no dependencies.
-
-**This repository is public. Never commit household figures, names of accounts, backups or import files.** Tests use made-up data only.
-
-| File | What it does |
-|---|---|
-| `engine.js` | The only place money and dates are calculated |
-| `app.js`, `plan.js`, `ui.js` | Screens, forms, saving and syncing |
-| `corrections.js`, `review.js` | Private imports, read from a file on the device |
-| `local.js` | Offline copy and recovery copies on the device |
-| `updates.js`, `sw.js`, `boot.js` | App updates, offline files, repair screen |
-| `docs/OPERATIONS.md` | Releasing, rolling back, recovering data |
-
-## Test
-```
-node --test tests/engine.test.mjs
-node tools/release.mjs --check
-FIREBASE_DIR=/path/with/firebase-and-firebase-tools node tests/e2e.mjs
-```
+# McCord Money emergency recovery candidate
+5.0.1 recovery candidate uses the 4.5.2 interface while retaining versioned app updates and the original app identity. Shared writes are blocked because the legacy calculation engine is not compatible with all 5.0.0 data. Do not use its forecasts for financial decisions. This candidate is not a planned production release.
+  
+Static release check: `node tools/release.mjs --check`.
+  
+Before any deployment: test an upgrade from 5.0.0 to this candidate on a synthetic Firebase database and verify that shared changes are blocked, exports work, the worker activates and the schema is preserved. Test on an iPhone. Never restore household records solely because the app version is being rolled back.
