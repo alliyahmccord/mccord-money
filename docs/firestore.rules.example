@@ -1,0 +1,12 @@
+// Example only. Replace the two addresses in the Firebase console. Do not commit real addresses here.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /households/mccord {
+      allow read, create, update: if request.auth != null
+        && request.auth.token.email in ['spouse-one@example.com', 'spouse-two@example.com'];
+      allow delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
