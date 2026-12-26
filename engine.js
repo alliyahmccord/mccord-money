@@ -273,6 +273,73 @@ export function safeToSpend(d,now){
  return {cash,cushion,cutoff,release,nextPay:next[0]||null,reserve,items,untilPay,lookAhead,safe:Math.min(untilPay,lookAhead),limitedBy:lookAhead<untilPay?'ahead':'payday',forecast:f};
 }
 
+// ---------- The spending scale ----------
+/* Three zones for one extra purchase today, on top of everything planned.
+   Comfortable: every day keeps the cushion, even before that day's deposits land.
+   Careful: no day ends below zero, but it uses the cushion or needs a check to arrive on time.
+   Too much: at least one day ends below zero. */
+export function spendingScale(d,now,s=safeToSpend(d,now)){
+ const rows=s.forecast.rows.map(r=>({date:r.date,low:r.low,close:r.close,income:r.income})),tight=rows.reduce((a,b)=>b.low<a.low?b:a),end=rows.reduce((a,b)=>b.close<a.close?b:a);
+ const comfortable=Math.max(0,round(s.safe)),limit=Math.max(comfortable,round(end.close),0);
+ const everyday=sum(s.items.filter(x=>x.kind==='essential'||x.kind==='discretionary'));
+ return {comfortable,limit,cushion:s.cushion,tight,end,rows,everyday,payday:s.release?.date||null,cutoff:s.cutoff,limitedBy:s.limitedBy,ready:s.cash.known&&!s.cash.old};
+}
+export function weigh(scale,amount){
+ amount=round(Math.max(0,num(amount)));
+ const level=amount<=scale.comfortable?'ok':amount<=scale.limit?'careful':'over',low=add(scale.tight.low,-amount),end=add(scale.end.close,-amount);
+ const first=scale.rows.find(r=>add(r.low,-amount)<0)||null;
+ const why=level==='ok'?'':level==='over'?'short':first?'timing':low<scale.cushion?'cushion':'estimate';
+ return {amount,level,why,low,lowDate:scale.tight.date,end,endDate:scale.end.date,first:first&&{date:first.date,short:add(amount,-first.low)}};
+}
+/* The comfortable amount from each day on, using the same rule as today. Assumes nothing else extra is spent. */
+export function roomAhead(d,now,days=75){
+ const s=safeToSpend(d,now),f=forecast(d,now,addDays(now,days+30),{opening:s.cash.amount}),rows=f.rows;
+ return rows.slice(0,days+1).map((r,i)=>{const low=Math.min(i?r.close:r.low,...rows.slice(i+1,i+31).map(x=>x.low));return {date:r.date,income:r.income,room:Math.max(0,i?add(low,-s.cushion):round(s.safe))}});
+}
+
+// ---------- Where the money goes ----------
+/* Plain groups for the pictures. The order and the colors never change. */
+export const groups={home:'Home',payoff:'Paying off',food:'Groceries',cars:'Cars & gas',us:'Personal',kids:'Kids',other:'Other',savings:'Savings'};
+export function groupOf(r){
+ const kind=kinds[r.kind]?r.kind:kindOf(r),cat=category(r),n=norm(r.name);
+ if(kind==='savings')return 'savings';
+ if(cat==='Groceries')return 'food';
+ if(kind==='installment'||kind==='debt'||cat==='Debt')return 'payoff';
+ const known={Housing:'home',Utilities:'home',Childcare:'kids',Transportation:'cars',Lifestyle:'us'}[cat];if(known)return known;
+ if(/\b(electric|electricity|energy|power|water|sewer|trash|internet|broadband|phone|wireless|mobile|cable|comed|nicor|ameren|peoples gas|duke|xcel|dominion|verizon|t mobile|at t|cricket|xfinity|comcast|spectrum|cox)\b/.test(n))return 'home';
+ if(/\b(fuel|gas|car|auto|vehicle|tolls?|parking)\b/.test(n))return 'cars';
+ if(/\b(daycare|child|kids?|diapers?|school lunch)\b/.test(n))return 'kids';
+ return kind==='discretionary'?'us':'other';
+}
+function flow(x,sources,items){
+ const g={};for(const i of items){const k=groupOf(i);(g[k]||=[]).push({name:i.name,date:i.date,amount:i.amount,paid:!!i.paid,cat:i.cat,budget:!!i.envelope})}
+ const merge=list=>{const o=[];for(const i of list){const p=i.budget&&o.find(q=>q.budget&&q.name===i.name);if(p){p.amount=add(p.amount,i.amount);p.until=i.date}else o.push({...i})}return o};
+ const list=Object.keys(groups).filter(k=>g[k]).map(k=>({id:k,name:groups[k],amount:sum(g[k]),paid:sum(g[k].filter(i=>i.paid)),items:merge(g[k])})).filter(k=>k.amount>0);
+ const into=sum(sources),out=sum(list),left=add(into,-out);
+ return {...x,sources:sources.filter(q=>q.amount>0),groups:list,in:into,out,left:Math.max(0,left),short:Math.max(0,-left)};
+}
+/* One picture for each stretch between paychecks. Adds up exactly: start + pay = everything out + what stays. */
+export function checkFlows(d,now,count=8){
+ const cash=cashNow(d,now),list=periods(forecast(d,now,addDays(now,69),{opening:cash.amount}),'pay');
+ return (list.length>1?list.slice(0,-1):list).slice(0,count).map((p,i)=>{
+  const pay={};for(const x of p.items)if(x.income||x.kind==='borrowed')pay[x.name]=add(pay[x.name]||0,x.amount);
+  const owed=p.opening<0?[{name:'Below zero at the start',date:p.start,amount:-p.opening,kind:'debt',cat:'Debt'}]:[];
+  return flow({id:'c'+p.start,start:p.start,end:p.end,pay:p.income,first:!i,low:p.low},[{name:i?'Carried in':'In the account now',amount:Math.max(0,p.opening),kept:true},...Object.entries(pay).map(([name,amount])=>({name,amount}))],[...owed,...p.items.filter(x=>!x.income&&x.kind!=='borrowed')]);
+ });
+}
+export function monthFlows(d,from,count=8){
+ return Array.from({length:count},(_,i)=>shift(from,i)).map(m=>{
+  const c=calc(m,d),pay={};for(const r of c.income)if(r.confirmed||!r.tentative)pay[r.name]=add(pay[r.name]||0,r.amount);
+  return flow({id:'m'+m,month:m,pay:c.inc,goal:c.goalLeft},Object.entries(pay).map(([name,amount])=>({name,amount})),c.bills.map(r=>({...r,amount:netAmount(r),paid:d.paid?.[r.key]})));
+ });
+}
+/* Loans, advances and installments by month, and what finishes along the way. */
+export function loadAhead(d,from,count=9){
+ const label=n=>String(n).split(' \u00b7 ')[0].trim(),rows=Array.from({length:count},(_,i)=>shift(from,i)).map(m=>{const g={};for(const r of calc(m,d).bills)if(groupOf(r)==='payoff'&&num(r.amount)>0)g[label(r.name)]=add(g[label(r.name)]||0,netAmount(r));return {month:m,total:sum(Object.values(g),x=>x),items:g,done:[]}});
+ rows.forEach((r,i)=>{if(i<rows.length-1)r.done=Object.keys(r.items).filter(k=>!rows.slice(i+1).some(x=>k in x.items))});
+ return rows;
+}
+
 // ---------- Installments, budgets, debts, goals ----------
 export function installments(d,now){
  const g={};

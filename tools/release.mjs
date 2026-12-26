@@ -2,7 +2,7 @@
 import {readFileSync as read,writeFileSync as write} from 'node:fs';
 import {createHash} from 'node:crypto';
 const root=new URL('../',import.meta.url),f=p=>new URL(p,root),text=p=>read(f(p),'utf8');
-const FILES=['index.html','style.css','boot.js','app.js','plan.js','ui.js','engine.js','corrections.js','review.js','local.js','updates.js','config.js','manifest.json','icon-v3.png','icon.png'];
+const FILES=['index.html','style.css','boot.js','app.js','plan.js','ui.js','visuals.js','engine.js','corrections.js','review.js','local.js','updates.js','config.js','manifest.json','icon-v3.png','icon.png','display.woff2','display-italic.woff2','text.woff2'];
 const arg=process.argv[2],version=arg&&arg!=='--check'?arg:text('app.js').match(/VERSION='([\d.]+)'/)[1];
 if(!/^\d+\.\d+\.\d+$/.test(version))throw Error('Use a version such as 5.0.1');
 if(arg&&arg!=='--check'){

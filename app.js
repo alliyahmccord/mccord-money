@@ -1,13 +1,14 @@
 import {firebaseConfig} from './config.js';
 import * as E from './engine.js';
 import * as P from './plan.js';
+import * as V from './visuals.js';
 import * as L from './local.js';
 import * as U from './updates.js';
-import {$,esc,monthName,dateName,longDate,stamp,title,button,row,tile,bar,field,amountAttrs,select,form,readForm,more,seg,balanceChart,bindCharts} from './ui.js';
+import {$,esc,fmt,monthName,dateName,longDate,stamp,title,button,row,tile,bar,field,amountAttrs,select,form,readForm,more,seg,balanceChart,bindCharts} from './ui.js';
 const {num,round,add,sum,money,shift,daysIn,addDays,dayDiff,weekdayOf,dayOf,validMonth,validDate,validateRule,calc,occurrences,active,slot,norm,allocations,same,blank,categories,dates}=E;
-const VERSION='5.0.0';
+const VERSION='5.1.0';
 const uid=()=>crypto.randomUUID(),today=()=>E.chicagoDate(),currentMonth=()=>today().slice(0,7);
-let data=E.remember(blank()),mode='',tab='Home',auth,db,sdk,unsubscribe,busy=false,selectedDay=null,billFilter='all',screen='menu',toastTimer,editBase=null,connected=false,offlineAt=null,who='demo',selected=currentMonth(),budgetView='bills',goalView='savings',calKind='all',calOwner='all',search='',renderWaiting=false,lastSeenDay=today();
+let data=E.remember(blank()),mode='',tab='Home',auth,db,sdk,unsubscribe,busy=false,selectedDay=null,billFilter='all',screen='menu',toastTimer,editBase=null,connected=false,offlineAt=null,who='demo',selected=currentMonth(),budgetView='bills',goalView='savings',calKind='all',calOwner='all',search='',renderWaiting=false,lastSeenDay=today(),flowMode='check',flowId='',flowGroup='',pick=null,entering=true,pouring=true,enterTimer;
 const C=(m=selected)=>calc(m,data);
 
 // ---------- Messages and dialogs ----------
@@ -140,22 +141,51 @@ function line(r,kind='bills'){
  const paid=kind==='bills'&&!!data.paid?.[r.key],p=data.payments?.[r.key];
  if(kind==='income')return '<div class="line">'+dot('income')+'<div class="grow"><div class="name">'+esc(r.name)+'</div><small>'+dateName(r.date)+(r.confirmed?' · Received'+(r.actual?'':' (date unknown)'):r.tentative?' · Possible, not counted':' · Estimated')+(r.owner?' · '+esc(r.owner):'')+(r.official?' · official '+dateName(r.official):'')+'</small></div><strong class="amt positive">+'+money(r.amount)+'</strong>'+(r.confirmed?'':'<button type="button" class="more-btn" aria-label="Options for '+esc(r.name)+'" data-paymenu="'+esc(r.key)+'">⋯</button>')+'</div>';
  const late=!paid&&r.date<today()&&E.required(r.kind);
- return '<div class="line '+(paid?'paid':'')+'"><button type="button" class="check" aria-pressed="'+paid+'" aria-label="'+(paid?'Unmark paid':'Mark paid')+' '+esc(r.name)+'" data-paid="'+esc(r.key)+'">'+(paid?'✓':'')+'</button><div class="grow"><div class="name">'+esc(r.name)+'</div><small>'+(paid&&p?'Paid '+dateName(p.date):dateName(r.date))+' · '+esc(r.cat)+(r.owner?' · '+esc(r.owner):'')+(late?' · <b class="late">Past due</b>':'')+(r.spent?' · '+money(r.spent)+' used':'')+(r.dueDate&&r.dueDate!==r.date?' · originally due '+dateName(r.dueDate):'')+(r.note?' · '+esc(r.note):'')+'</small></div><strong class="amt">'+money(r.amount)+'</strong><button type="button" class="more-btn" aria-label="Options for '+esc(r.name)+'" data-billmenu="'+esc(r.key)+'">⋯</button></div>';
+ return '<div class="line '+(paid?'paid':'')+'"><button type="button" class="check" aria-pressed="'+paid+'" aria-label="'+(paid?'Unmark paid':'Mark paid')+' '+esc(r.name)+'" data-paid="'+esc(r.key)+'">'+(paid?'✓':'')+'</button><div class="grow"><div class="name">'+esc(r.name)+'</div><small><i class="cat" style="background:'+V.hue[E.groupOf(r)]+'"></i>'+(paid&&p?'Paid '+dateName(p.date):dateName(r.date))+' · '+esc(r.cat)+(r.owner?' · '+esc(r.owner):'')+(late?' · <b class="late">Past due</b>':'')+(r.spent?' · '+money(r.spent)+' used':'')+(r.dueDate&&r.dueDate!==r.date?' · originally due '+dateName(r.dueDate):'')+(r.note?' · '+esc(r.note):'')+'</small></div><strong class="amt">'+money(r.amount)+'</strong><button type="button" class="more-btn" aria-label="Options for '+esc(r.name)+'" data-billmenu="'+esc(r.key)+'">⋯</button></div>';
 }
 function noPlan(c){return c.bills.length||c.income.length?'':'<div class="empty"><h3>No entries for '+monthName(selected)+'</h3><p>Add bills and paydays one at a time, or import a one-time plan. Other months stay as they are.</p>'+button('Add month plan','import-month','primary')+' '+button('Add bill','new-bill')+' '+button('Add payday','new-income')+'</div>'}
 const noteCard=x=>'<button type="button" class="note '+x.level+'" data-action="'+esc(x.go||'alerts')+'"><strong><span class="sr">'+({urgent:'Urgent: ',watch:'Watch: ',good:'Good: ',info:'Note: '}[x.level])+'</span>'+esc(x.title)+'</strong><p>'+esc(x.detail)+'</p></button>';
 
 // ---------- Home ----------
+const setAside=scale=>scale.everyday>0?'This is extra, on top of '+money(scale.everyday)+' already set aside for everyday spending.':'There is no everyday budget in the plan before '+dateName(scale.cutoff)+', so gas, eating out and personal spending come out of this amount.';
+function everyday(now,m){
+ const f=E.forecast(data,now,addDays(now,6),{opening:0}),week={};for(const x of f.rows.flatMap(r=>r.items))if(x.envelope)week[x.key]=add(week[x.key]||0,x.amount);
+ const envs=[...E.envelopes(m,data),...(addDays(now,6).slice(0,7)>m?E.envelopes(shift(m,1),data).filter(e=>week[e.key]):[])].filter(e=>e.amount>0),many=envs.some(e=>!e.key.includes('-'+m+'-'));
+ return envs.length?'<section>'+title('Everyday money',button('Weekly','budget-week'))+'<p class="muted">What the plan gives you for the next 7 days. Log what you spend and the bar goes down.</p>'+envs.map(e=>{const r=C(e.key.match(/-(\d{4}-\d{2})-\d+$/)?.[1]||m).bills.find(x=>x.key===e.key),left=Math.max(0,e.left),k=E.groupOf(r||e);return '<div class="meter"><span class="gicon" style="color:'+V.hue[k]+'">'+V.icon(k)+'</span><div class="grow"><div class="row spread"><b>'+esc(e.name)+(many&&r?' <small>'+fmt(r.date,{month:'short'})+'</small>':'')+'</b><strong>'+money(week[e.key]||0)+'</strong></div><div class="bar" role="img" aria-label="'+esc(money(left)+' of '+money(e.amount)+' left')+'"><i style="width:'+Math.min(100,left/e.amount*100)+'%;background:'+V.hue[k]+'"></i></div><small>'+(e.left<0?money(-e.left)+' over for the month':money(left)+' of '+money(e.amount)+' left for the month')+'</small></div></div>'}).join('')+'</section>':'';
+}
+let homeView=null;
 function renderHome(){
- const now=today(),m=currentMonth(),c=C(m),s=E.safeToSpend(data,now),notes=E.insights(data,now),f=E.forecast(data,now,addDays(now,29),{opening:s.cash.amount,savings:'end'}),week=E.periods(E.forecast(data,now,addDays(now,7),{opening:s.cash.amount}),'week')[0],goals=(data.buckets||[]).filter(b=>!b.paused&&num(b.target)>num(b.amount)),next=s.nextPay,due=C(m).bills.concat(C(shift(m,1)).bills).filter(r=>!data.paid?.[r.key]&&r.date>=now&&E.required(r.kind)).slice(0,5),envs=E.envelopes(m,data),flex=add(week.essential,week.discretionary),ok=s.cash.known&&!s.cash.old;
- return '<div class="hero"><small>Safe to spend'+(s.release?' until '+dateName(s.cutoff):' for 2 weeks')+'</small><div class="big '+(ok&&s.safe<0?'negative':'')+'">'+(ok?money(Math.max(0,s.safe)):'Update cash')+'</div>'+(ok&&s.safe<0?'<p><strong>Nothing extra right now.</strong> The plan is '+money(-s.safe)+' short.</p>':'')+'<div class="row wrap">'+button('Update balance','os-cash','primary')+button('Can we afford it?','os-purchase')+'</div>'+(ok?more('How this is calculated',row('Cash now',(s.cash.parts.length?s.cash.parts.length+' changes since '+dateName(s.cash.date):'Entered '+dateName(s.cash.date)),s.cash.amount)+row('Reserved before payday',s.items.length?'Unpaid bills, debts and daily budgets':'Nothing due',-s.reserve)+row('Protected cushion','',-s.cushion)+row('Left before payday','',s.untilPay)+row('Lowest point in 30 days','After the cushion · '+dateName(s.forecast.lowest.date),s.lookAhead)+'<p>The smaller of the last two is safe to spend. Teaching pay estimates never release reserves early. Savings targets are not subtracted.</p>'+s.items.map(x=>row(x.name,dateName(x.date),x.amount)).join('')):'')+'</div>'+
- '<div class="grid home-tiles">'+tile('Cash now'+(s.cash.known&&s.cash.age?' · '+s.cash.age+'d old':''),s.cash.known?s.cash.amount:'Not entered','','os-cash')+tile('Reserved for bills',s.reserve,'','budget-week')+tile('Next pay'+(next?' · '+dateName(next.date):''),next?next.amount:'None','','os-paydays')+tile('Budgets left this week',flex,'','budget-week')+'</div>'+
- '<div class="row wrap home-actions">'+button('+ Expense','os-expense','primary')+button('Confirm payday','os-pay')+button('Weekly review','os-week')+'</div>'+noPlan(C())+
- '<section>'+title('What needs attention',button('All','alerts'))+notes.slice(0,3).map(noteCard).join('')+'</section>'+
+ const now=today(),m=currentMonth(),s=E.safeToSpend(data,now),scale=E.spendingScale(data,now,s),rooms=E.roomAhead(data,now),notes=E.insights(data,now),f=E.forecast(data,now,addDays(now,29),{opening:s.cash.amount,savings:'end'}),goals=(data.buckets||[]).filter(b=>!b.paused&&num(b.target)>num(b.amount)),next=s.nextPay,due=C(m).bills.concat(C(shift(m,1)).bills).filter(r=>!data.paid?.[r.key]&&r.date>=now&&E.required(r.kind)).slice(0,5),ok=scale.ready,flows=E.checkFlows(data,now),c=C(m);
+ scale.note=setAside(scale);homeView={scale,rooms};
+ const how=more('How this is calculated',row('Cash now',(s.cash.parts.length?s.cash.parts.length+' changes since '+dateName(s.cash.date):'Entered '+dateName(s.cash.date)),s.cash.amount)+row('Reserved before payday',s.items.length?'Unpaid bills, debts and daily budgets':'Nothing due',-s.reserve)+row('Protected cushion','',-s.cushion)+row('Left before payday','',s.untilPay)+row('Lowest point in 30 days','After the cushion · '+dateName(s.forecast.lowest.date),s.lookAhead)+'<p><strong>Comfortable</strong> is the smaller of the last two. It counts each day’s bills before that day’s check, so it still works if a check is late in the day.</p>'+row('Lowest end of day','After deposits · '+dateName(scale.end.date),scale.end.close)+'<p><strong>Careful</strong> goes up to there: no day ends below zero, but you may use the cushion or need a check to land on time. Past that is <strong>too much</strong>. Savings targets are not subtracted, and nothing here changes your records.</p>'+s.items.map(x=>row(x.name,dateName(x.date),x.amount)).join(''));
+ return '<div class="hero dialcard">'+(ok?V.dial(scale,pick)+V.thinking(pick)+(s.safe<0?'<p class="aside">Planned bills and your cushion need '+money(-s.safe)+' more over the next 30 days. The forecast shows when.</p>':'')+how:'<small>Spending scale</small><div class="big">Update cash</div><p>Enter today’s balance and the scale will show what is comfortable to spend.</p><div class="row">'+button('Update balance','os-cash','primary')+'</div>')+'</div>'+
+ '<div class="row wrap home-actions">'+button('+ Expense','os-expense','primary')+button('Confirm payday','os-pay')+button('Weekly review','os-week')+'</div>'+
+ '<div class="trio">'+tile('Cash now'+(s.cash.known&&s.cash.age?' · '+s.cash.age+'d old':''),s.cash.known?s.cash.amount:'Not entered','','os-cash')+tile('Set aside for bills',s.reserve,'','budget-week')+tile('Next pay'+(next?' · '+dateName(next.date):''),next?next.amount:'None','','os-paydays')+'</div>'+noPlan(C())+
+ (ok?'<section>'+title('When there is more room')+'<p class="muted">What is comfortable to spend on each payday, before savings and if nothing else extra is spent first.</p>'+V.roomChart(rooms)+'</section>':'')+
+ (flows.length&&(flows[0].in||flows[0].out)?'<section class="split-card">'+title('Where it goes',button('See it flow','flow','primary'))+'<h3>'+(flows[0].pay?'This check':'Now to '+dateName(flows[0].end))+'</h3>'+V.splitBar(flows[0])+(!flows[0].pay&&flows[1]?'<h3>'+dateName(flows[1].start)+' check, to '+dateName(flows[1].end)+'</h3>'+V.splitBar(flows[1]):'')+'</section>':'')+
+ everyday(now,m)+
  '<section>'+title('Coming up',button('Calendar','calendar'))+(due.map(r=>line(r)).join('')||'<p class="muted">No unpaid bills ahead.</p>')+'</section>'+
- '<section>'+title('Next 30 days',button('Forecast','forecast'))+(s.cash.known?'':'<p class="muted">No balance entered, so this starts from zero.</p>')+balanceChart(f)+'<p class="muted">Includes the savings target on the last day of the month.</p></section>'+
- '<section>'+title(monthName(m),button('Details','reports'))+row('Income',money(c.confirmed)+' received',c.inc)+row('Bills and spending',money(c.paid)+' paid',c.out)+bar(c.paid,c.out)+row('Left after savings target','',c.leftover)+envs.map(e=>'<div class="chart-row"><div class="row spread"><span>'+esc(e.name)+'</span><small>'+money(e.spent)+' of '+money(e.amount)+' logged</small></div>'+bar(e.spent,e.amount)+'</div>').join('')+'</section>'+
+ '<section>'+title('What needs attention',button('All','alerts'))+notes.slice(0,3).map(noteCard).join('')+'</section>'+
+ '<section>'+title('Next 30 days',button('Forecast','forecast'))+(s.cash.known?'':'<p class="muted">No balance entered, so this starts from zero.</p>')+balanceChart(f)+'<p class="muted">Gold dots are paydays. Includes the savings target on the last day of the month.</p></section>'+
  '<section>'+title('Savings',button('Goals','goals'))+row('This month’s target',money(c.saved)+' recorded',c.goal)+bar(c.saved,c.goal)+goals.slice(0,3).map(b=>'<div class="chart-row"><div class="row spread"><span>'+esc(b.name)+'</span><small>'+money(b.amount)+' of '+money(b.target)+'</small></div>'+bar(b.amount,b.target)+'</div>').join('')+'</section>';
+}
+
+// ---------- Flow: where everything goes ----------
+let flowView=null;
+function flowItems(f){
+ const g=f.groups.find(x=>x.id===flowGroup);if(!g)return '';
+ return '<div class="opened"><div class="row spread"><h3>'+esc(g.name)+'</h3><strong>'+money(g.amount)+'</strong></div>'+g.items.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>row(x.name,(x.paid?'Paid · ':'')+dateName(x.date)+(x.until&&x.until!==x.date?' to '+dateName(x.until)+' · a little each day':''),x.amount)).join('')+'</div>';
+}
+function renderFlow(){
+ const now=today(),m=currentMonth(),cash=E.cashNow(data,now),month=flowMode==='month',list=month?E.monthFlows(data,m,8):E.checkFlows(data,now,8),f=list.find(x=>x.id===flowId)||(month?list[0]:list.find(x=>x.pay)||list[0]),load=E.loadAhead(data,m,9);
+ flowId=f?.id||'';if(!f?.groups.some(g=>g.id===flowGroup))flowGroup='';flowView=f;
+ const peak=load.length?Math.max(...load.map(r=>r.total)):0,last=load.at(-1),c=month&&f?C(f.month):null;
+ return '<div class="page-head"><h2>Where it goes</h2></div>'+seg([['check','Check by check'],['month','Month by month']],flowMode,'flowmode')+
+ (!month&&!cash.known?'<p class="alert"><strong>No cash balance entered.</strong> This starts from zero. '+button('Enter balance','os-cash')+'</p>':'')+
+ '<section>'+V.glasses(list,flowId)+'</section>'+
+ (f?'<section class="river-card">'+title(month?monthName(f.month):f.first&&!f.pay?'Now to '+dateName(f.end):dateName(f.start)+' to '+dateName(f.end))+(f.groups.length||f.in?V.river(f,flowGroup):'<p class="muted">Nothing planned here yet.</p>')+'<div id="flowItems">'+flowItems(f)+'</div>'+(month?'<p class="muted">Every bill, budget and payment planned for the month, paid or not.'+(f.goal?' The '+money(f.goal)+' savings target is not taken out yet.':'')+'</p>':'<p class="muted">Pay is estimated until you confirm it. '+(f.low<0?'Before the check lands, that day would dip to '+money(f.low)+'.':'The lowest point in this stretch is '+money(f.low)+'.')+'</p>')+'</section>':'')+
+ (c?'<section>'+title('How '+fmt(f.month+'-01',{month:'long'})+' is going',button('Reports','reports'))+row('Income',money(c.confirmed)+' received',c.inc)+row('Bills and spending',money(c.paid)+' paid',c.out)+bar(c.paid,c.out)+row('Left after savings target','',c.leftover)+'</section>':'')+
+ (peak?'<section>'+title('What gets lighter',button('Installments','installments'))+'<p class="muted">Loans, advances and payment plans each month'+(last&&last.total<peak?'. By '+fmt(last.month+'-01',{month:'long'})+' it is '+money(add(peak,-last.total))+' a month less than the heaviest month.':'.')+'</p>'+V.loadChart(load)+'</section>':'');
 }
 
 // ---------- Calendar ----------
@@ -220,22 +250,33 @@ function settingsView(){
 const readPref=k=>{try{return localStorage.getItem('mccord-'+k)}catch{return null}},writePref=(k,v)=>{try{localStorage.setItem('mccord-'+k,v)}catch{}};
 
 // ---------- Rendering ----------
-const icons={Home:'<path d="M3 11 12 3l9 8v10h-6v-6H9v6H3z"/>',Calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5M17 3v5M3 10h18"/>',Budget:'<path d="M5 3h14v18l-4-2-3 2-3-2-4 2zM8 8h8M8 12h8M8 16h4"/>',Goals:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',More:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'};
+const icons={Home:'<path d="M3 11 12 3l9 8v10h-6v-6H9v6H3z"/>',Flow:'<path d="M5 3v9a4 4 0 0 0 4 4h11M9 3v5a3 3 0 0 0 3 3h8M5 12v9"/>',Calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5M17 3v5M3 10h18"/>',Budget:'<path d="M5 3h14v18l-4-2-3 2-3-2-4 2zM8 8h8M8 12h8M8 16h4"/>',Goals:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',More:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'};
 function render(){
  if(!mode)return;renderWaiting=false;
  $('month').value=selected;$('monthTitle').textContent=monthName(selected);
  const useMonth=tab==='Calendar'||tab==='Budget'&&(budgetView==='bills'||budgetView==='pay')||tab==='More'&&['reports','freedom','scenario'].includes(screen);$('monthbar').hidden=!useMonth;
- const open=[...$('view').querySelectorAll('details[open]>summary')].map(x=>x.textContent);
- try{$('view').innerHTML=(offlineAt?'<div class="alert">Offline. Showing the copy saved '+esc(stamp(offlineAt))+'. Changes are paused until you reconnect.</div>':'')+({Home:renderHome,Calendar:renderCalendar,Budget:renderBudget,Goals:renderGoals,More:renderMore}[tab]||renderHome)()}
+ const open=[...$('view').querySelectorAll('details[open]>summary')].map(x=>x.textContent),slid=$('view').querySelector('.glasses')?.scrollLeft;V.leaveRiver();
+ try{$('view').innerHTML=(offlineAt?'<div class="alert">Offline. Showing the copy saved '+esc(stamp(offlineAt))+'. Changes are paused until you reconnect.</div>':'')+({Home:renderHome,Flow:renderFlow,Calendar:renderCalendar,Budget:renderBudget,Goals:renderGoals,More:renderMore}[tab]||renderHome)()}
  catch(e){console.error(e);$('view').innerHTML='<section>'+title('This screen could not be shown')+'<p>Your records are safe. Try another tab, or save a backup from here.</p>'+button('Save a private backup','export','primary')+'</section>'}
  for(const x of $('view').querySelectorAll('details>summary'))if(open.includes(x.textContent))x.parentElement.open=true;
+ $('view').classList.toggle('enter',entering);if(entering){clearTimeout(enterTimer);enterTimer=setTimeout(()=>$('view').classList.remove('enter'),2600)}
+ try{mount(slid)}catch(e){console.error(e)}entering=pouring=false;
  $('nav').innerHTML=Object.keys(icons).map(t=>'<button type="button" data-tab="'+t+'" class="'+(tab===t?'active':'')+'" '+(tab===t?'aria-current="page"':'')+'><svg viewBox="0 0 24 24" aria-hidden="true">'+icons[t]+'</svg>'+t+'</button>').join('');
+}
+/* Pictures come to life after the page is in place. They animate when a screen opens or a new check is chosen, not on every save. */
+function mount(slid){
+ const card=$('view').querySelector('.dialcard');
+ if(tab==='Home'&&card&&homeView)V.mountDial(card,homeView.scale,homeView.rooms,E.weigh,{picked:pick,animate:entering,onPick:v=>{pick=v}});
+ if(tab==='Flow'&&flowView){
+  const g=$('view').querySelector('.glasses'),on=g?.querySelector('.on');if(g&&on)g.scrollLeft=slid??Math.max(0,on.offsetLeft-g.clientWidth/2+on.offsetWidth/2);
+  V.mountRiver($('view'),flowView,{animate:entering||pouring});
+ }
 }
 /* A spouse's update must not pull the keyboard away or replace a half-filled field. */
 const softRender=()=>{const a=document.activeElement;if($('modal').open||a&&$('view').contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))renderWaiting=true;else render()};
 $('view').addEventListener('focusout',()=>setTimeout(()=>{if(renderWaiting)softRender()},50));
 const toTop=()=>window.scrollTo({top:0,behavior:'instant'});
-function setTab(t){tab=t;if(t==='More')screen='menu';render();toTop()}
+function setTab(t){tab=t;entering=true;if(t==='More')screen='menu';render();toTop()}
 function setMonth(m){if(!validMonth(m)||m<'1900-01'||m>'2199-12')return;selected=m;selectedDay=null;render()}
 $('prev').onclick=()=>setMonth(shift(selected,-1));$('next').onclick=()=>setMonth(shift(selected,1));$('today').onclick=()=>setMonth(currentMonth());$('month').onchange=e=>setMonth(e.target.value);
 function start(){$('login').hidden=true;$('app').hidden=false;softRender()}
@@ -489,9 +530,9 @@ function scenarioPanel(){
 }
 
 // ---------- Actions ----------
-const go=(t,s)=>{tab=t;if(s)screen=s;closeModal();render();toTop()};
+const go=(t,s)=>{tab=t;entering=true;if(s)screen=s;closeModal();render();toTop()};
 const actions={
- calendar:()=>setTab('Calendar'),bills:()=>{budgetView='bills';setTab('Budget')},budget:()=>{budgetView='bills';setTab('Budget')},'budget-week':()=>{budgetView='week';setTab('Budget')},'os-paydays':()=>{budgetView='pay';setTab('Budget')},
+ flow:()=>setTab('Flow'),calendar:()=>setTab('Calendar'),bills:()=>{budgetView='bills';setTab('Budget')},budget:()=>{budgetView='bills';setTab('Budget')},'budget-week':()=>{budgetView='week';setTab('Budget')},'os-paydays':()=>{budgetView='pay';setTab('Budget')},
  goals:()=>{goalView='savings';setTab('Goals')},debts:()=>{goalView='debts';setTab('Goals')},installments:()=>{goalView='inst';setTab('Goals')},'clear-day':()=>{selectedDay=null;render()},
  more:()=>go('More','menu'),'scenario-open':()=>go('More','scenario'),'new-bill':()=>ruleEditor('bills'),'new-income':()=>ruleEditor('income'),'new-installment':newInstallment,
  'new-entry':()=>openModal('Add','<div class="menu"><button type="button" data-action="os-expense">Expense I paid <span>›</span></button><button type="button" data-action="new-bill">Bill <span>›</span></button><button type="button" data-action="new-income">Payday <span>›</span></button><button type="button" data-action="new-installment">Installment plan <span>›</span></button></div>'),
@@ -514,7 +555,9 @@ const actions={
 function route(s){if(actions[s])return actions[s]();if(s.startsWith('add-'))return wealthEditor(s.slice(4));if(['forecast','lab','career','grocery','reports','checks','freedom','alerts','settings'].includes(s))return go('More',s)}
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button');if(!b||b.disabled)return;const x=b.dataset;
- if(x.tab)setTab(x.tab);else if(x.action)route(x.action);else if(x.day){selectedDay=selectedDay===Number(x.day)?null:Number(x.day);render()}
+ if(x.tab)setTab(x.tab);else if(x.flow){flowId=x.flow;flowGroup='';pouring=true;render()}else if(x.flowmode){flowMode=x.flowmode;flowId=flowGroup='';pouring=true;render()}
+ else if(x.group){flowGroup=flowGroup===x.group?'':x.group;const r=$('view').querySelector('.river');r.dataset.open=flowGroup;r.classList.toggle('focus',!!flowGroup);r.querySelectorAll('.ribbon,.cap').forEach(p=>p.classList.toggle('dim',!!flowGroup&&p.dataset.group!==flowGroup));r.querySelectorAll('.branch').forEach(q=>q.setAttribute('aria-expanded',q.dataset.group===flowGroup));$('flowItems').innerHTML=flowItems(flowView);if(flowGroup)$('flowItems').scrollIntoView({block:'nearest',behavior:V.calm()?'auto':'smooth'})}
+ else if(x.action)route(x.action);else if(x.day){selectedDay=selectedDay===Number(x.day)?null:Number(x.day);render()}
  else if(x.filter){billFilter=x.filter;render()}else if(x.budget){budgetView=x.budget;render()}else if(x.goal){goalView=x.goal;render()}else if(x.range){P.view.range=x.range;render()}else if(x.period){P.view.period=x.period;render()}else if(x.scenario){scenarioMode=x.scenario;render()}
  else if(x.preset){P.setPreset(data,today(),x.preset);render();if(x.preset==='job'&&!num(P.view.lab.job))toast('Enter the new job’s take-home pay below.')}
  else if(x.month){budgetView='bills';selected=x.month;setTab('Budget')}else if(x.paid){const inModal=$('modal').open;if(await togglePaid(x.paid)&&inModal){const on=!!data.paid?.[x.paid];b.setAttribute('aria-pressed',on);b.textContent=on?'✓':'';b.closest('.line').classList.toggle('paid',on)}}

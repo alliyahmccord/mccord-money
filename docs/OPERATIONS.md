@@ -13,7 +13,7 @@ The app checks when it opens and when it returns to the front. A new version dow
 Do not change: the address, `start_url`, `scope`, `id`, or the location of `sw.js`.
 
 ## Roll back
-Restore the older app files in a **new** commit and stamp a **higher** version number. Keep `sw.js` in place: phones that have it need it to receive the rollback. The tag `recovery-before-ons2` (commit `4713659`) is version 4.5.2, which has no `sw.js`. To return to it, keep the current `sw.js`, `boot.js`, `updates.js` and release tool, and revert the other changes. Version 4.5.2 reads records saved by version 5, but shows an every-other-month bill monthly.
+Restore the older app files in a **new** commit and stamp a **higher** version number. Keep `sw.js` in place: phones that have it need it to receive the rollback. Version 5.0.0 is commit `76d7c32`. The tag `recovery-before-ons2` (commit `4713659`) is version 4.5.2, which has no `sw.js`. To return to it, keep the current `sw.js`, `boot.js`, `updates.js` and release tool, and revert the other changes. Version 4.5.2 reads records saved by version 5, but shows an every-other-month bill monthly.
 
 ## Recover data
 - **Undo**: More › Activity and undo. Latest change only.
