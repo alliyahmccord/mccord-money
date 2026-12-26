@@ -6,7 +6,7 @@ import * as L from './local.js';
 import * as U from './updates.js';
 import {$,esc,fmt,monthName,dateName,longDate,stamp,title,button,row,tile,bar,field,amountAttrs,select,form,readForm,more,seg,balanceChart,bindCharts} from './ui.js';
 const {num,round,add,sum,money,shift,daysIn,addDays,dayDiff,weekdayOf,dayOf,validMonth,validDate,validateRule,calc,occurrences,active,slot,norm,allocations,same,blank,categories,dates}=E;
-const VERSION='5.1.1';
+const VERSION='5.2.0';
 const uid=()=>crypto.randomUUID(),today=()=>E.chicagoDate(),currentMonth=()=>today().slice(0,7);
 let data=E.remember(blank()),mode='',tab='Home',auth,db,sdk,unsubscribe,busy=false,selectedDay=null,billFilter='all',screen='menu',toastTimer,editBase=null,connected=false,offlineAt=null,who='demo',selected=currentMonth(),budgetView='bills',goalView='savings',calKind='all',calOwner='all',search='',renderWaiting=false,lastSeenDay=today(),flowMode='check',flowId='',flowGroup='',pick=null,entering=true,pouring=true,enterTimer;
 const C=(m=selected)=>calc(m,data);
@@ -127,12 +127,27 @@ function confirmPay(key){
   },{rebase:true,close:true,label:'Received '+r.name+' '+money(amount)});
  }));
 }
+/* One line that says where Cash now comes from. */
+const cashLine=c=>{if(!c.known)return '';const out=add(c.pending,-sum(c.parts.filter(p=>p.amount<0))),inn=sum(c.parts.filter(p=>p.amount>0));return 'Bank '+money(c.posted)+' on '+dateName(c.date)+(out>0?' − '+money(out)+' paid out':'')+(inn>0?' + '+money(inn)+' received':'')};
+const cashBar=c=>'<button type="button" class="cashbar" data-action="os-cash"><span class="grow"><b>Cash now</b><small>'+(c.known?cashLine(c)+(c.stale?' · '+c.age+' days old':''):'Tap to enter what the bank shows')+'</small></span><strong class="'+(c.amount<0?'negative':'')+'">'+(c.known?money(c.amount):'Not entered')+'</strong></button>';
 function updateCash(){
- const s=data.cashSnapshot,now=E.cashNow(data,today());
- openModal('Cash in your spending accounts',form((now.known?'<p>The app’s current estimate is <strong>'+money(now.amount)+'</strong>.</p>':'')+field('Balance shown by the bank ($)','posted','','number','step="0.01" required inputmode="decimal"')+field('Pending charges not taken out yet ($)','pending',0,'number',amountAttrs)+field('Protected cushion ($)','cushion',data.cushion??0,'number',amountAttrs)+'<p class="muted">Leave out savings accounts. If your bank’s “available” balance already subtracts pending charges, enter 0 for pending.</p>','Save balance'),v=>formBind(v,x=>{
-  const posted=Number(x.posted),pending=Number(x.pending),cushion=Number(x.cushion);if(x.posted===''||![posted,pending,cushion].every(Number.isFinite)||pending<0||cushion<0)throw Error('Check the amounts.');
-  return change(n=>{n.cashSnapshot={amount:add(posted,-pending),posted:round(posted),pending:round(pending),date:today(),at:new Date().toISOString()};n.cushion=round(cushion)},{rebase:true,close:true,label:'Updated cash balance'});
- }));
+ const now=today(),c=E.cashNow(data,now),list=E.recentOut(data,now),shown=new Set(list.map(x=>x.ref)),
+  check=x=>'<label class="check-row"><input type="checkbox" data-wait="'+esc(x.ref)+'" '+(x.fresh?'checked':'')+'><span class="grow">'+esc(x.name)+'<small>'+(x.old?'Due ':'Paid ')+dateName(x.date)+'</small></span><strong class="amt">'+money(x.amount)+'</strong></label>',
+  near=list.filter(x=>x.fresh||dayDiff(x.date,now)<=10),far=list.filter(x=>!near.includes(x));
+ openModal('Cash in your spending accounts',form((c.known?'<p>The app has you at <strong>'+money(c.amount)+'</strong> right now.</p>'+more('How it got there',row('Bank balance',dateName(c.date),c.posted)+(c.pending?row('Other pending charges','',-c.pending):'')+c.parts.map(p=>row(p.name,(p.waiting?'Bank had not taken it yet · ':'Recorded after · ')+dateName(p.date),p.amount)).join('')+row('Cash now','',c.amount)):'')+
+  field('Balance the bank shows ($)','posted','','number','step="0.01" required inputmode="decimal"')+
+  (list.length?'<div class="waiting"><h3>Has the bank taken these yet?</h3><p class="muted">Leave a check on anything the bank has <strong>not</strong> taken out. The app will subtract it for you. Payments from the last 3 days start checked.</p>'+near.map(check).join('')+(far.length?more('Older payments ('+far.length+')',far.map(check).join('')):'')+'</div>':'')+
+  field('Other pending charges, not listed above ($)','pending',0,'number',amountAttrs)+field('Protected cushion ($)','cushion',data.cushion??0,'number',amountAttrs)+
+  '<p class="muted">Leave out savings accounts. If you enter the bank’s “available” balance, uncheck anything the bank already lists as pending.</p><div class="reallyhave" role="status" aria-live="polite"><small>What you really have</small><strong id="reallyHave">Enter the bank balance</strong><small id="reallyHow"></small></div>','Save balance'),v=>{
+  const f=v.querySelector('form'),boxes=[...v.querySelectorAll('[data-wait]')],checked=()=>new Set(boxes.filter(b=>b.checked).map(b=>b.dataset.wait));
+  const show=()=>{const on=checked(),wait=sum(list.filter(x=>on.has(x.ref))),other=num(f.pending.value),has=f.posted.value!=='',left=add(num(f.posted.value),-wait,-other);v.querySelector('#reallyHave').textContent=has?money(left):'Enter the bank balance';v.querySelector('#reallyHave').className=has&&left<0?'negative':'';v.querySelector('#reallyHow').textContent=(has?money(num(f.posted.value))+' in the bank, minus ':'')+money(add(wait,other))+' still to come out'};
+  f.oninput=show;show();
+  formBind(v,x=>{
+   const posted=Number(x.posted),pending=Number(x.pending),cushion=Number(x.cushion),on=checked();if(x.posted===''||![posted,pending,cushion].every(Number.isFinite)||pending<0||cushion<0)throw Error('Check the amounts.');
+   // Anything a spouse recorded while this form was open was never shown here, so it still counts.
+   return change(n=>{n.cashSnapshot=E.cashSnapshot(n,today(),new Date().toISOString(),{posted,pending},w=>on.has(w.ref)||!shown.has(w.ref));n.cushion=round(cushion)},{rebase:true,close:true,label:'Updated cash balance'});
+  });
+ });
 }
 
 // ---------- Rows ----------
@@ -157,7 +172,7 @@ let homeView=null;
 function renderHome(){
  const now=today(),m=currentMonth(),s=E.safeToSpend(data,now),scale=E.spendingScale(data,now,s),rooms=E.roomAhead(data,now),notes=E.insights(data,now),f=E.forecast(data,now,addDays(now,29),{opening:s.cash.amount,savings:'end'}),goals=(data.buckets||[]).filter(b=>!b.paused&&num(b.target)>num(b.amount)),next=s.nextPay,due=C(m).bills.concat(C(shift(m,1)).bills).filter(r=>!data.paid?.[r.key]&&r.date>=now&&E.required(r.kind)).slice(0,5),ok=scale.ready,flows=E.checkFlows(data,now),c=C(m);
  scale.note=setAside(scale);homeView={scale,rooms};
- const how=more('How this is calculated',row('Cash now',(s.cash.parts.length?s.cash.parts.length+' changes since '+dateName(s.cash.date):'Entered '+dateName(s.cash.date)),s.cash.amount)+row('Reserved before payday',s.items.length?'Unpaid bills, debts and daily budgets':'Nothing due',-s.reserve)+row('Protected cushion','',-s.cushion)+row('Left before payday','',s.untilPay)+row('Lowest point in 30 days','After the cushion · '+dateName(s.forecast.lowest.date),s.lookAhead)+'<p><strong>Comfortable</strong> is the smaller of the last two. It counts each day’s bills before that day’s check, so it still works if a check is late in the day.</p>'+row('Lowest end of day','After deposits · '+dateName(scale.end.date),scale.end.close)+'<p><strong>Careful</strong> goes up to there: no day ends below zero, but you may use the cushion or need a check to land on time. Past that is <strong>too much</strong>. Savings targets are not subtracted, and nothing here changes your records.</p>'+s.items.map(x=>row(x.name,dateName(x.date),x.amount)).join(''));
+ const how=more('How this is calculated',row('Cash now',cashLine(s.cash),s.cash.amount)+row('Reserved before payday',s.items.length?'Unpaid bills, debts and daily budgets':'Nothing due',-s.reserve)+row('Protected cushion','',-s.cushion)+row('Left before payday','',s.untilPay)+row('Lowest point in 30 days','After the cushion · '+dateName(s.forecast.lowest.date),s.lookAhead)+'<p><strong>Comfortable</strong> is the smaller of the last two. It counts each day’s bills before that day’s check, so it still works if a check is late in the day.</p>'+row('Lowest end of day','After deposits · '+dateName(scale.end.date),scale.end.close)+'<p><strong>Careful</strong> goes up to there: no day ends below zero, but you may use the cushion or need a check to land on time. Past that is <strong>too much</strong>. Savings targets are not subtracted, and nothing here changes your records.</p>'+s.items.map(x=>row(x.name,dateName(x.date),x.amount)).join(''));
  return '<div class="hero dialcard">'+(ok?V.dial(scale,pick)+V.thinking(pick)+(s.safe<0?'<p class="aside">Planned bills and your cushion need '+money(-s.safe)+' more over the next 30 days. The forecast shows when.</p>':'')+how:'<small>Spending scale</small><div class="big">Update cash</div><p>Enter today’s balance and the scale will show what is comfortable to spend.</p><div class="row">'+button('Update balance','os-cash','primary')+'</div>')+'</div>'+
  '<div class="row wrap home-actions">'+button('+ Expense','os-expense','primary')+button('Confirm payday','os-pay')+button('Weekly review','os-week')+'</div>'+
  '<div class="trio">'+tile('Cash now'+(s.cash.known&&s.cash.age?' · '+s.cash.age+'d old':''),s.cash.known?s.cash.amount:'Not entered','','os-cash')+tile('Set aside for bills',s.reserve,'','budget-week')+tile('Next pay'+(next?' · '+dateName(next.date):''),next?next.amount:'None','','os-paydays')+'</div>'+noPlan(C())+
@@ -208,7 +223,7 @@ const budgetTabs=()=>seg([['bills','Bills'],['pay','Paydays'],['week','Weekly'],
 function renderBudget(){const c=C();return budgetTabs()+(budgetView==='pay'?renderPay(c):budgetView==='week'?P.weekly(data,today()):budgetView==='find'?renderFind():renderBills(c))}
 function renderBills(c){
  const list=c.bills.filter(r=>billFilter==='all'||(billFilter==='paid'?data.paid?.[r.key]:!data.paid?.[r.key]));
- return '<div class="grid">'+tile('Planned',c.out)+tile('Unpaid',c.unpaid,'clay')+'</div><section>'+title('Bills and spending',button('+ New bill','new-bill','primary'))+seg([['all','All'],['unpaid','Unpaid'],['paid','Paid']],billFilter,'filter')+(list.map(r=>line(r)).join('')||'<p class="muted">Nothing here.</p>')+'</section><section>'+title('Repeating schedule',button('Manage','manage-bills'))+'<p class="muted">Future months fill in from these. Changing one never rewrites payments you already made.</p></section>'+noPlan(c);
+ return cashBar(E.cashNow(data,today()))+'<div class="grid">'+tile('Planned',c.out)+tile('Unpaid',c.unpaid,'clay')+'</div><section>'+title('Bills and spending',button('+ New bill','new-bill','primary'))+seg([['all','All'],['unpaid','Unpaid'],['paid','Paid']],billFilter,'filter')+(list.map(r=>line(r)).join('')||'<p class="muted">Nothing here.</p>')+'</section><section>'+title('Repeating schedule',button('Manage','manage-bills'))+'<p class="muted">Future months fill in from these. Changing one never rewrites payments you already made.</p></section>'+noPlan(c);
 }
 function renderPay(c){
  const {groups,prior,conflicts}=allocations(c,data);

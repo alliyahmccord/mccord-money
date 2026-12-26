@@ -163,16 +163,40 @@ export function allocations(c,d){
 }
 
 // ---------- Cash ----------
-/* Entered balance, then only what was recorded in the app after it was entered. */
+/* The bank's balance, minus what was already paid but had not come out of it, then what was recorded in the app after it was entered.
+   cashSnapshot.waiting lists the payments the bank had not taken yet. Unmarking or removing one stops counting it.
+   cashSnapshot.amount stays the full answer at the moment of saving, so a phone on an older version starts from the same number. */
+const paidDate=p=>validDate(p.date||'')?p.date:String(p.at||'').slice(0,10);
 export function cashNow(d,now){
  const s=d.cashSnapshot;if(!s||!Number.isFinite(Number(s.amount))||!validDate(s.date||''))return {known:false,amount:0,parts:[]};
  const after=x=>x&&!x.inBalance&&(s.at?String(x.at||'')>s.at:String(x.at||'').slice(0,10)>s.date);
- const parts=[];
- for(const p of Object.values(d.payments||{}))if(after(p))parts.push({name:p.name,amount:-num(p.amount)});
- for(const p of Object.values(d.receipts||{}))if(after(p))parts.push({name:p.name,amount:num(p.amount)});
- for(const p of d.contributions||[])if(after(p))parts.push({name:'Moved to '+p.name,amount:-num(p.amount)});
+ const parts=[],listed=Array.isArray(s.waiting)&&Number.isFinite(Number(s.posted))?s.waiting:null;
+ const posted=num(s.posted??s.amount),pending=listed?num(s.pending):add(posted,-num(s.amount)),base=add(posted,-pending);
+ for(const w of listed||[]){
+  const id=String(w.ref).slice(2),saved=w.ref[0]==='c',p=saved?(d.contributions||[]).find(x=>x.id===id):d.payments?.[id];
+  if(p?p.inBalance||after(p):!(w.old&&d.paid?.[id]&&!d.overrides?.[id]?.skipped))continue;
+  parts.push({name:(saved?'Moved to ':'')+(p?.name||w.name),amount:-num(p?p.amount:w.amount),date:p?paidDate(p):w.date,waiting:true});
+ }
+ for(const p of Object.values(d.payments||{}))if(after(p))parts.push({name:p.name,amount:-num(p.amount),date:paidDate(p)});
+ for(const p of Object.values(d.receipts||{}))if(after(p))parts.push({name:p.name,amount:num(p.amount),date:paidDate(p)});
+ for(const p of d.contributions||[])if(after(p))parts.push({name:'Moved to '+p.name,amount:-num(p.amount),date:paidDate(p)});
  const age=dayDiff(s.date,now);
- return {known:true,base:num(s.amount),amount:add(s.amount,...parts.map(p=>p.amount)),parts,date:s.date,age,stale:age>3,old:age>10};
+ return {known:true,posted,pending,base,amount:add(base,...parts.map(p=>p.amount)),parts,date:s.date,age,stale:age>3,old:age>10};
+}
+/* Money that went out in the last three weeks, for asking which of it the bank has not taken yet. fresh: likely still waiting. */
+export function recentOut(d,now,days=21){
+ const from=addDays(now,-days),held=new Set((d.cashSnapshot?.waiting||[]).map(w=>w.ref)),list=[];
+ const put=(ref,name,amount,date,old)=>{const h=held.has(ref);if(cents(amount)>0&&date<=now&&(h||date>=from))list.push({ref,name,amount:round(amount),date,fresh:h||!old&&dayDiff(date,now)<=3,...(old?{old:true}:{})})};
+ for(const [k,p] of Object.entries(d.payments||{}))if(p&&!p.inBalance)put('b:'+k,p.name,p.amount,paidDate(p));
+ for(const p of d.contributions||[])if(p?.id&&!p.inBalance)put('c:'+p.id,p.name,p.amount,paidDate(p));
+ // Marked paid before version 5 kept payment details. The bill's own date and amount stand in.
+ for(const m of monthsBetween(from.slice(0,7),now.slice(0,7)))for(const r of calc(m,d).bills)if(d.paid?.[r.key]&&!d.payments?.[r.key])put('b:'+r.key,r.name,netAmount(r),r.date,true);
+ return list.sort((a,b)=>b.date.localeCompare(a.date)||a.name.localeCompare(b.name));
+}
+/* Save what the bank shows. pick(item) says whether the bank has not taken it yet. */
+export function cashSnapshot(d,now,at,{posted,pending=0},pick){
+ const waiting=recentOut(d,now).filter(pick).map(({fresh,...w})=>w);
+ return {amount:add(posted,-pending,...waiting.map(w=>-w.amount)),posted:round(posted),pending:round(pending),waiting,date:now,at};
 }
 const isEnvelope=r=>(r.kind==='essential'||r.kind==='discretionary')&&r.freq==='monthly'&&!r.flexSource;
 /* A monthly budget is used day by day, not withdrawn at once. Totals stay exact to the cent. */
@@ -489,6 +513,7 @@ export function editRule(n,kind,id,next,uid){
   for(const map of ['paid','payments','received','receivedDates','receipts','assignments','flexPayments'])move(map,h.key,key);
   for(const p of Object.values(n.flexPayments||{}))for(const x of p.parts)if(x.key===h.key){x.key=key}
   if(n.reviewHidden)n.reviewHidden=n.reviewHidden.map(k=>k===h.key?key:k);
+  for(const w of n.cashSnapshot?.waiting||[])if(w.ref==='b:'+h.key)w.ref='b:'+key;
   n.overrides??={};const o=n.overrides[h.key]||{};if(key!==h.key)delete n.overrides[h.key];
   n.overrides[key]={...o,name:h.row.name,amount:num(h.row.amount),date:h.row.date,...(kind==='bills'?{cat:h.row.cat}:{})};
  }

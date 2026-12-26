@@ -22,7 +22,7 @@ Restore the older app files in a **new** commit and stamp a **higher** version n
 - **App will not start**: the repair button downloads the app files again. It does not touch records or sign-in.
 
 ## Record format
-`households/mccord` holds one record. Version 5 only adds fields (`schema`, `payments`, `receipts`, `contributions`, `watch`, `corrections`, `people`, and optional details on existing items). Nothing is converted on opening, so both phones can be on different versions.
+`households/mccord` holds one record. Version 5 only adds fields (`schema`, `payments`, `receipts`, `contributions`, `watch`, `corrections`, `people`, and optional details on existing items). Nothing is converted on opening, so both phones can be on different versions. Since 5.2.0, `cashSnapshot.waiting` lists payments the bank had not taken when the balance was entered; `cashSnapshot.amount` already has them subtracted, so older versions show the same starting number.
 
 ## Access rules
 Signed-out reads are refused. Who can read when signed in is set in the Firebase console under Firestore › Rules, and is not stored here. Compare it with `firestore.rules.example`. Also turn off open sign-ups under Authentication › Settings › User actions.
