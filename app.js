@@ -6,7 +6,7 @@ import * as L from './local.js';
 import * as U from './updates.js';
 import {$,esc,fmt,monthName,dateName,longDate,stamp,title,button,row,tile,bar,field,amountAttrs,select,form,readForm,more,seg,balanceChart,bindCharts} from './ui.js';
 const {num,round,add,sum,money,shift,daysIn,addDays,dayDiff,weekdayOf,dayOf,validMonth,validDate,validateRule,calc,occurrences,active,slot,norm,allocations,same,blank,categories,dates}=E;
-const VERSION='5.1.0';
+const VERSION='5.1.1';
 const uid=()=>crypto.randomUUID(),today=()=>E.chicagoDate(),currentMonth=()=>today().slice(0,7);
 let data=E.remember(blank()),mode='',tab='Home',auth,db,sdk,unsubscribe,busy=false,selectedDay=null,billFilter='all',screen='menu',toastTimer,editBase=null,connected=false,offlineAt=null,who='demo',selected=currentMonth(),budgetView='bills',goalView='savings',calKind='all',calOwner='all',search='',renderWaiting=false,lastSeenDay=today(),flowMode='check',flowId='',flowGroup='',pick=null,entering=true,pouring=true,enterTimer;
 const C=(m=selected)=>calc(m,data);
@@ -166,7 +166,7 @@ function renderHome(){
  everyday(now,m)+
  '<section>'+title('Coming up',button('Calendar','calendar'))+(due.map(r=>line(r)).join('')||'<p class="muted">No unpaid bills ahead.</p>')+'</section>'+
  '<section>'+title('What needs attention',button('All','alerts'))+notes.slice(0,3).map(noteCard).join('')+'</section>'+
- '<section>'+title('Next 30 days',button('Forecast','forecast'))+(s.cash.known?'':'<p class="muted">No balance entered, so this starts from zero.</p>')+balanceChart(f)+'<p class="muted">Gold dots are paydays. Includes the savings target on the last day of the month.</p></section>'+
+ '<section>'+title('Next 30 days',button('Forecast','forecast'))+(s.cash.known?'':'<p class="muted">No balance entered, so this starts from zero.</p>')+balanceChart(f)+'<p class="muted">The dots are paydays. Includes the savings target on the last day of the month.</p></section>'+
  '<section>'+title('Savings',button('Goals','goals'))+row('This month’s target',money(c.saved)+' recorded',c.goal)+bar(c.saved,c.goal)+goals.slice(0,3).map(b=>'<div class="chart-row"><div class="row spread"><span>'+esc(b.name)+'</span><small>'+money(b.amount)+' of '+money(b.target)+'</small></div>'+bar(b.amount,b.target)+'</div>').join('')+'</section>';
 }
 

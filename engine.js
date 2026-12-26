@@ -305,10 +305,12 @@ export function groupOf(r){
  if(kind==='savings')return 'savings';
  if(cat==='Groceries')return 'food';
  if(kind==='installment'||kind==='debt'||cat==='Debt')return 'payoff';
+ // A child's care is about the child, even when it was filed under getting there.
+ if(/\b(daycare|day care|childcare|child care|babysit\w*|diapers?|school lunch)\b/.test(n))return 'kids';
  const known={Housing:'home',Utilities:'home',Childcare:'kids',Transportation:'cars',Lifestyle:'us'}[cat];if(known)return known;
  if(/\b(electric|electricity|energy|power|water|sewer|trash|internet|broadband|phone|wireless|mobile|cable|comed|nicor|ameren|peoples gas|duke|xcel|dominion|verizon|t mobile|at t|cricket|xfinity|comcast|spectrum|cox)\b/.test(n))return 'home';
  if(/\b(fuel|gas|car|auto|vehicle|tolls?|parking)\b/.test(n))return 'cars';
- if(/\b(daycare|child|kids?|diapers?|school lunch)\b/.test(n))return 'kids';
+ if(/\b(child|kids?)\b/.test(n))return 'kids';
  return kind==='discretionary'?'us':'other';
 }
 function flow(x,sources,items){
@@ -335,9 +337,11 @@ export function monthFlows(d,from,count=8){
 }
 /* Loans, advances and installments by month, and what finishes along the way. */
 export function loadAhead(d,from,count=9){
- const label=n=>String(n).split(' \u00b7 ')[0].trim(),rows=Array.from({length:count},(_,i)=>shift(from,i)).map(m=>{const g={};for(const r of calc(m,d).bills)if(groupOf(r)==='payoff'&&num(r.amount)>0)g[label(r.name)]=add(g[label(r.name)]||0,netAmount(r));return {month:m,total:sum(Object.values(g),x=>x),items:g,done:[]}});
- rows.forEach((r,i)=>{if(i<rows.length-1)r.done=Object.keys(r.items).filter(k=>!rows.slice(i+1).some(x=>k in x.items))});
- return rows;
+ const label=n=>String(n).split(' \u00b7 ')[0].trim(),fix=n=>/\badjust(ment|ed)?\b/.test(norm(n));
+ const rows=Array.from({length:count},(_,i)=>shift(from,i)).map(m=>{const g={},seen=new Set();for(const r of calc(m,d).bills){if(!(num(r.amount)>0))continue;seen.add(norm(label(r.name)));if(groupOf(r)==='payoff')g[label(r.name)]=add(g[label(r.name)]||0,netAmount(r))}return {month:m,total:sum(Object.values(g),x=>x),items:g,seen,done:[]}});
+ // Finished means that nothing from the same lender or store is planned later, under any name. Bookkeeping corrections are not debts.
+ rows.forEach((r,i)=>{if(i<rows.length-1)r.done=Object.keys(r.items).filter(k=>!fix(k)&&!rows.slice(i+1).some(x=>[...x.seen].some(n=>n===norm(k)||n.startsWith(norm(k)+' ')||norm(k).startsWith(n+' '))))});
+ return rows.map(({seen,...r})=>r);
 }
 
 // ---------- Installments, budgets, debts, goals ----------
